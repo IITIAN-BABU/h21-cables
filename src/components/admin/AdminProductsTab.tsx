@@ -15,13 +15,16 @@ import {
 } from 'lucide-react';
 import {
   formatINR,
-  getStorageUploadErrorMessage,
   removeProduct,
   sanitizeId,
   saveProduct,
-  uploadCatalogImage,
 } from '../../lib/catalogService';
-import { compressProductImage, formatFileSize } from '../../lib/imageCompression';
+import { formatFileSize } from '../../lib/imageCompression';
+import {
+  FormattedStorageError,
+  formatStorageError,
+  uploadImageToStorage,
+} from '../../lib/storageUploader';
 import {
   BulkTier,
   Category,
@@ -49,7 +52,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   const [specsText, setSpecsText] = useState('');
   const [saving, setSaving] = useState(false);
   const [imagePhase, setImagePhase] = useState<'idle' | 'compressing' | 'uploading' | 'uploaded' | 'error'>('idle');
-  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [uploadError, setUploadError] = useState<FormattedStorageError | null>(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
   const [compressionStats, setCompressionStats] = useState<{
     originalBytes: number;
@@ -71,6 +75,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     setLocalPreviewUrl(null);
     setCompressionStats(null);
     setUploadError(null);
+    setUploadProgress(0);
     setImagePhase('idle');
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
@@ -169,51 +174,47 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   const handleUploadImage = async (file: File) => {
     setUploadError(null);
     setCompressionStats(null);
+    setUploadProgress(0);
     setImagePhase('compressing');
 
-    let compressed;
     try {
-      compressed = await compressProductImage(file);
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Could not compress this image. Please try another JPG, PNG, or WebP photo.';
-      setUploadError(msg);
-      setImagePhase('error');
-      onNotify(msg, 'error');
-      return;
-    }
+      const result = await uploadImageToStorage(file, 'products', 800, 800, 100, {
+        onStageChange: (stage) => {
+          setImagePhase(stage);
+        },
+        onCompressed: (compressed) => {
+          if (localPreviewRef.current) {
+            URL.revokeObjectURL(localPreviewRef.current);
+          }
+          localPreviewRef.current = compressed.previewUrl;
+          setLocalPreviewUrl(compressed.previewUrl);
+          setCompressionStats({
+            originalBytes: compressed.originalBytes,
+            compressedBytes: compressed.compressedBytes,
+            width: compressed.width,
+            height: compressed.height,
+            format: compressed.mimeType === 'image/webp' ? 'WebP' : 'JPEG',
+          });
+        },
+        onProgress: (percent) => {
+          setUploadProgress(percent);
+        },
+      });
 
-    // Swap in instant preview right away while uploading
-    if (localPreviewRef.current) {
-      URL.revokeObjectURL(localPreviewRef.current);
-    }
-    localPreviewRef.current = compressed.previewUrl;
-    setLocalPreviewUrl(compressed.previewUrl);
-    setCompressionStats({
-      originalBytes: compressed.originalBytes,
-      compressedBytes: compressed.compressedBytes,
-      width: compressed.width,
-      height: compressed.height,
-      format: compressed.mimeType === 'image/webp' ? 'WebP' : 'JPEG',
-    });
-
-    setImagePhase('uploading');
-    try {
-      const url = await uploadCatalogImage(compressed.file, 'products');
-      setEditing((prev) => (prev ? { ...prev, imageUrl: url } : null));
+      setEditing((prev) => (prev ? { ...prev, imageUrl: result.url } : null));
+      setUploadProgress(100);
       setImagePhase('uploaded');
       onNotify(
-        `Product image uploaded (${formatFileSize(compressed.compressedBytes)} ${
-          compressed.mimeType === 'image/webp' ? 'WebP' : 'JPEG'
+        `Product image uploaded (${formatFileSize(result.compressedBytes)} ${
+          result.mimeType === 'image/webp' ? 'WebP' : 'JPEG'
         }).`
       );
     } catch (err) {
-      const msg = getStorageUploadErrorMessage(err);
-      setUploadError(msg);
+      const formatted = formatStorageError(err, 'products');
+      setUploadError(formatted);
+      setUploadProgress(0);
       setImagePhase('error');
-      onNotify(msg, 'error');
+      onNotify(`Product upload failed (${formatted.code}).`, 'error');
     }
   };
 
@@ -496,7 +497,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         {imagePhase === 'compressing'
                           ? 'Compressing under 100 KB...'
                           : imagePhase === 'uploading'
-                          ? 'Uploading to Storage...'
+                          ? `Uploading ${uploadProgress}%...`
                           : localPreviewUrl || editing.imageUrl
                           ? 'Change Image'
                           : 'Upload from Device'}
@@ -529,6 +530,21 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     )}
                   </div>
 
+                  {/* Live Upload Progress Bar */}
+                  {imagePhase === 'uploading' && (
+                    <div className="space-y-1">
+                      <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
+                        <div
+                          className="h-full bg-blue-900 transition-all duration-150"
+                          style={{ width: `${uploadProgress}%` }}
+                        />
+                      </div>
+                      <p className="text-[11px] font-mono text-blue-900 tabular-nums">
+                        Uploading to products/... {uploadProgress}%
+                      </p>
+                    </div>
+                  )}
+
                   {/* Live Original vs Compressed Size Readout */}
                   {compressionStats && (
                     <div
@@ -554,14 +570,22 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     </div>
                   )}
 
-                  {/* Specific Storage / Compression Error Message */}
+                  {/* Specific Storage / Compression Error Message (code + message + hint) */}
                   {uploadError && (
                     <div
                       role="alert"
-                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-start gap-2"
+                      className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900 space-y-1"
                     >
-                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                      <span className="leading-relaxed">{uploadError}</span>
+                      <div className="flex items-start gap-2 font-bold">
+                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                        <span className="font-mono break-words">{uploadError.code}</span>
+                      </div>
+                      <p className="pl-6 text-[11px] text-rose-800 break-words leading-relaxed">
+                        {uploadError.message}
+                      </p>
+                      <p className="pl-6 text-[11px] text-rose-700 leading-relaxed">
+                        {uploadError.hint}
+                      </p>
                     </div>
                   )}
 
@@ -587,6 +611,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                         setLocalPreviewUrl(null);
                         setCompressionStats(null);
                         setUploadError(null);
+                        setUploadProgress(0);
                         if (imagePhase !== 'idle') setImagePhase('idle');
                         setEditing({ ...editing, imageUrl: nextUrl });
                       }}

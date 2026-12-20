@@ -12,6 +12,12 @@ export interface CompressedImageResult {
   mimeType: 'image/webp' | 'image/jpeg';
 }
 
+export interface CompressImageOptions {
+  maxWidth: number;
+  maxHeight: number;
+  maxKB: number;
+}
+
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
   if (bytes < 1024) return `${bytes} B`;
@@ -28,7 +34,7 @@ function buildCompressedFileName(originalName: string, mimeType: 'image/webp' | 
     .replace(/^-+|-+$/g, '')
     .slice(0, 48);
   const ext = mimeType === 'image/webp' ? 'webp' : 'jpg';
-  return `${sanitized || 'product-image'}.${ext}`;
+  return `${sanitized || 'image'}.${ext}`;
 }
 
 function canvasToBlob(
@@ -43,7 +49,12 @@ function canvasToBlob(
 
 async function decodeImage(
   file: File
-): Promise<{ width: number; height: number; draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void; cleanup: () => void }> {
+): Promise<{
+  width: number;
+  height: number;
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
+  cleanup: () => void;
+}> {
   if (typeof createImageBitmap === 'function') {
     try {
       const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
@@ -63,7 +74,8 @@ async function decodeImage(
     const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Could not decode this image file. Please try a JPG, PNG, or WebP photo.'));
+      el.onerror = () =>
+        reject(new Error('Could not decode this image file. Please try a JPG, PNG, or WebP photo.'));
       el.src = objectUrl;
     });
     return {
@@ -81,12 +93,13 @@ async function decodeImage(
 function computeTargetDimensions(
   srcWidth: number,
   srcHeight: number,
-  maxDim: number
+  maxWidth: number,
+  maxHeight: number
 ): { width: number; height: number } {
   if (srcWidth <= 0 || srcHeight <= 0) {
-    return { width: maxDim, height: maxDim };
+    return { width: maxWidth, height: maxHeight };
   }
-  const scale = Math.min(1, maxDim / srcWidth, maxDim / srcHeight);
+  const scale = Math.min(1, maxWidth / srcWidth, maxHeight / srcHeight);
   return {
     width: Math.max(1, Math.round(srcWidth * scale)),
     height: Math.max(1, Math.round(srcHeight * scale)),
@@ -94,22 +107,38 @@ function computeTargetDimensions(
 }
 
 async function compressWithFormat(
-  decoded: { width: number; height: number; draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void },
+  decoded: {
+    width: number;
+    height: number;
+    draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
+  },
   mimeType: 'image/webp' | 'image/jpeg',
-  maxDimension: number,
+  maxWidth: number,
+  maxHeight: number,
   maxBytes: number
-): Promise<{ blob: Blob; width: number; height: number; actualMime: 'image/webp' | 'image/jpeg' } | null> {
+): Promise<{
+  blob: Blob;
+  width: number;
+  height: number;
+  actualMime: 'image/webp' | 'image/jpeg';
+} | null> {
   const canvas = document.createElement('canvas');
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Canvas compression is unavailable in this browser.');
   }
 
-  let currentMax = maxDimension;
-  const qualitySteps = [0.86, 0.78, 0.7, 0.62, 0.54, 0.46, 0.38, 0.3, 0.24, 0.18];
+  let currentMaxW = maxWidth;
+  let currentMaxH = maxHeight;
+  const qualitySteps = [0.88, 0.8, 0.72, 0.64, 0.56, 0.48, 0.4, 0.32, 0.24, 0.18];
 
   for (let pass = 0; pass < 5; pass++) {
-    const { width, height } = computeTargetDimensions(decoded.width, decoded.height, currentMax);
+    const { width, height } = computeTargetDimensions(
+      decoded.width,
+      decoded.height,
+      currentMaxW,
+      currentMaxH
+    );
     canvas.width = width;
     canvas.height = height;
 
@@ -122,7 +151,7 @@ async function compressWithFormat(
     ctx.imageSmoothingQuality = 'high';
     decoded.draw(ctx, width, height);
 
-    const qualities = pass === 0 ? qualitySteps : [0.72, 0.6, 0.48, 0.36, 0.26, 0.18];
+    const qualities = pass === 0 ? qualitySteps : [0.74, 0.62, 0.5, 0.38, 0.28, 0.18];
     for (const q of qualities) {
       const blob = await canvasToBlob(canvas, mimeType, q);
       if (!blob) continue;
@@ -142,38 +171,41 @@ async function compressWithFormat(
       }
     }
 
-    currentMax = Math.max(320, Math.round(currentMax * 0.82));
+    currentMaxW = Math.max(320, Math.round(currentMaxW * 0.82));
+    currentMaxH = Math.max(240, Math.round(currentMaxH * 0.82));
   }
 
   return null;
 }
 
 /**
- * Resizes an image to max 800x800px (preserving aspect ratio) and compresses it
- * using Canvas API (WebP preferred, JPEG fallback) strictly under 100 KB.
+ * Resizes an image within maxWidth × maxHeight (preserving aspect ratio) and compresses
+ * via Canvas API (WebP preferred, JPEG fallback) strictly under maxKB.
  */
-export async function compressProductImage(
+export async function compressImage(
   file: File,
-  options?: { maxDimension?: number; maxBytes?: number }
+  options: CompressImageOptions
 ): Promise<CompressedImageResult> {
   if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(file.name)) {
     throw new Error('Please select a valid image file (JPG, PNG, or WebP).');
   }
 
-  const maxDimension = options?.maxDimension ?? MAX_PRODUCT_IMAGE_DIMENSION;
-  const maxBytes = options?.maxBytes ?? MAX_PRODUCT_IMAGE_BYTES;
-  const decoded = await decodeImage(file);
+  const maxWidth = Math.max(100, Math.round(options.maxWidth));
+  const maxHeight = Math.max(100, Math.round(options.maxHeight));
+  const maxKB = Math.max(20, Math.round(options.maxKB));
+  // Multiply by 990 bytes so output is strictly under maxKB in both decimal (1000) and binary (1024) units
+  const maxBytes = maxKB * 990;
 
+  const decoded = await decodeImage(file);
   try {
-    // Prefer WebP first for smallest clean output; fall back to JPEG automatically
-    let compressed = await compressWithFormat(decoded, 'image/webp', maxDimension, maxBytes);
+    let compressed = await compressWithFormat(decoded, 'image/webp', maxWidth, maxHeight, maxBytes);
     if (!compressed) {
-      compressed = await compressWithFormat(decoded, 'image/jpeg', maxDimension, maxBytes);
+      compressed = await compressWithFormat(decoded, 'image/jpeg', maxWidth, maxHeight, maxBytes);
     }
 
     if (!compressed || compressed.blob.size >= maxBytes) {
       throw new Error(
-        'Could not compress this image under 100 KB. Please choose a clearer or smaller photo.'
+        `Could not compress this image under ${maxKB} KB. Please choose a simpler or smaller photo.`
       );
     }
 
@@ -195,4 +227,15 @@ export async function compressProductImage(
   } finally {
     decoded.cleanup();
   }
+}
+
+/**
+ * Convenience wrapper for product thumbnails (max 800×800px, strictly under 100 KB).
+ */
+export async function compressProductImage(file: File): Promise<CompressedImageResult> {
+  return compressImage(file, {
+    maxWidth: MAX_PRODUCT_IMAGE_DIMENSION,
+    maxHeight: MAX_PRODUCT_IMAGE_DIMENSION,
+    maxKB: 100,
+  });
 }
