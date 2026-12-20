@@ -48,7 +48,7 @@ interface AdminPanelProps {
 
 type AdminTab = 'products' | 'categories' | 'banners' | 'business';
 
-function formatAuthError(code: string): string {
+function formatAuthError(code: string, rawMessage?: string): string {
   switch (code) {
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
@@ -56,6 +56,8 @@ function formatAuthError(code: string): string {
       return 'Incorrect email or password. Please check your credentials.';
     case 'auth/invalid-email':
       return 'Please enter a valid email address.';
+    case 'auth/user-disabled':
+      return 'This admin account has been disabled in Firebase Authentication.';
     case 'auth/too-many-requests':
       return 'Too many failed attempts. Please wait a moment and try again.';
     case 'auth/operation-not-allowed':
@@ -63,7 +65,7 @@ function formatAuthError(code: string): string {
     case 'auth/network-request-failed':
       return 'Network error. Please check your internet connection.';
     default:
-      return 'Sign-in failed. Please verify your Firebase Auth setup and credentials.';
+      return rawMessage || 'Sign-in failed. Please verify your Firebase Auth setup and credentials.';
   }
 }
 
@@ -83,7 +85,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [authError, setAuthError] = useState('');
+  const [authError, setAuthError] = useState<{ message: string; code?: string } | null>(null);
   const [resetSent, setResetSent] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [seeding, setSeeding] = useState(false);
@@ -98,45 +100,61 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
   const handleEmailSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAuthError('');
+    setAuthError(null);
     setResetSent('');
 
-    if (!email.trim() || !password) {
-      setAuthError('Please enter both your admin email and password.');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || password.length === 0) {
+      setAuthError({ message: 'Please enter both your admin email and password.' });
       return;
     }
 
     setSigningIn(true);
     try {
-      await signInWithEmailAndPassword(auth, email.trim(), password);
+      await signInWithEmailAndPassword(auth, trimmedEmail, password);
       setPassword('');
     } catch (err: unknown) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code: unknown }).code)
           : '';
-      setAuthError(formatAuthError(code));
+      const rawMessage =
+        typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : '';
+      setAuthError({
+        code: code || undefined,
+        message: formatAuthError(code, rawMessage),
+      });
     } finally {
       setSigningIn(false);
     }
   };
 
   const handlePasswordReset = async () => {
-    setAuthError('');
+    setAuthError(null);
     setResetSent('');
-    if (!email.trim()) {
-      setAuthError('Enter your admin email address first, then click Forgot Password.');
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setAuthError({ message: 'Enter your admin email address first, then click Forgot Password.' });
       return;
     }
     try {
-      await sendPasswordResetEmail(auth, email.trim());
-      setResetSent(`Password reset link sent to ${email.trim()}.`);
+      await sendPasswordResetEmail(auth, trimmedEmail);
+      setResetSent(`Password reset link sent to ${trimmedEmail}.`);
     } catch (err: unknown) {
       const code =
         typeof err === 'object' && err !== null && 'code' in err
           ? String((err as { code: unknown }).code)
           : '';
-      setAuthError(formatAuthError(code));
+      const rawMessage =
+        typeof err === 'object' && err !== null && 'message' in err
+          ? String((err as { message: unknown }).message)
+          : '';
+      setAuthError({
+        code: code || undefined,
+        message: formatAuthError(code, rawMessage),
+      });
     }
   };
 
@@ -205,6 +223,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type="email"
                   required
                   autoComplete="email"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="admin@h21.in"
@@ -233,16 +254,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   type={showPassword ? 'text' : 'password'}
                   required
                   autoComplete="current-password"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Enter your password"
-                  className="w-full h-11 pl-10 pr-10 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-900 focus:border-blue-900"
+                  className="w-full h-11 pl-10 pr-11 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-900 focus:border-blue-900"
                 />
                 <button
                   type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setShowPassword((prev) => !prev);
+                  }}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-md flex items-center justify-center text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showPassword}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -250,9 +280,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
 
             {authError && (
-              <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
-                {authError}
-              </p>
+              <div
+                role="alert"
+                className="text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2.5 space-y-1"
+              >
+                <p className="font-semibold">{authError.message}</p>
+                {authError.code && (
+                  <p className="font-mono text-[11px] text-rose-700">
+                    Code: {authError.code}
+                  </p>
+                )}
+              </div>
             )}
 
             {resetSent && (
