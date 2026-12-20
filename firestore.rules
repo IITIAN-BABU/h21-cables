@@ -44,7 +44,7 @@ service cloud.firestore {
         data.price is number && data.price >= 0 && data.price <= 1000000 &&
         data.moq is number && data.moq >= 1 && data.moq <= 100000 &&
         data.unit in ['pcs', 'box', 'carton'] &&
-        data.imageUrl is string && data.imageUrl.size() <= 1000 &&
+        data.imageUrl is string && data.imageUrl.size() <= 200000 &&
         (!('length' in data) || (data.length is string && data.length.size() <= 40)) &&
         (!('warranty' in data) || (data.warranty is string && data.warranty.size() <= 60)) &&
         (!('description' in data) || (data.description is string && data.description.size() <= 800)) &&
@@ -68,11 +68,11 @@ service cloud.firestore {
         (!('ctaTarget' in data) || (data.ctaTarget is string && data.ctaTarget.size() <= 120)) &&
         (!('linkUrl' in data) || (data.linkUrl is string && data.linkUrl.size() <= 500)) &&
         (
-          ('desktopImageUrl' in data && data.desktopImageUrl is string && data.desktopImageUrl.size() >= 1 && data.desktopImageUrl.size() <= 1000) ||
-          ('desktopImage' in data && data.desktopImage is string && data.desktopImage.size() >= 1 && data.desktopImage.size() <= 1000)
+          ('desktopImageUrl' in data && data.desktopImageUrl is string && data.desktopImageUrl.size() >= 1 && data.desktopImageUrl.size() <= 400000) ||
+          ('desktopImage' in data && data.desktopImage is string && data.desktopImage.size() >= 1 && data.desktopImage.size() <= 400000)
         ) &&
-        (!('mobileImageUrl' in data) || (data.mobileImageUrl is string && data.mobileImageUrl.size() <= 1000)) &&
-        (!('mobileImage' in data) || (data.mobileImage is string && data.mobileImage.size() <= 1000)) &&
+        (!('mobileImageUrl' in data) || (data.mobileImageUrl is string && data.mobileImageUrl.size() <= 250000)) &&
+        (!('mobileImage' in data) || (data.mobileImage is string && data.mobileImage.size() <= 250000)) &&
         data.order is number && data.order >= 0 && data.order <= 99 &&
         data.active is bool &&
         data.updatedAt is timestamp && data.updatedAt == request.time;

@@ -75,7 +75,7 @@
         },
         "imageUrl": {
           "type": "string",
-          "maxLength": 1000
+          "maxLength": 200000
         },
         "length": {
           "type": "string",
@@ -158,11 +158,11 @@
         "desktopImageUrl": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 1000
+          "maxLength": 400000
         },
         "mobileImageUrl": {
           "type": "string",
-          "maxLength": 1000
+          "maxLength": 250000
         },
         "order": {
           "type": "number"

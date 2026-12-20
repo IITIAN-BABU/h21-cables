@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -19,12 +19,13 @@ import {
   sanitizeId,
   saveProduct,
 } from '../../lib/catalogService';
-import { formatFileSize } from '../../lib/imageCompression';
 import {
-  FormattedStorageError,
-  formatStorageError,
-  uploadImageToStorage,
-} from '../../lib/storageUploader';
+  compressImageToBase64,
+  formatFileSize,
+  getStringByteSize,
+  isDataUrl,
+  PRODUCT_IMAGE_PRESET,
+} from '../../lib/imageCompression';
 import {
   BulkTier,
   Category,
@@ -51,45 +52,24 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   const [editing, setEditing] = useState<Product | null>(null);
   const [specsText, setSpecsText] = useState('');
   const [saving, setSaving] = useState(false);
-  const [imagePhase, setImagePhase] = useState<'idle' | 'compressing' | 'uploading' | 'uploaded' | 'error'>('idle');
-  const [uploadProgress, setUploadProgress] = useState<number>(0);
-  const [uploadError, setUploadError] = useState<FormattedStorageError | null>(null);
-  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [imagePhase, setImagePhase] = useState<'idle' | 'compressing' | 'ready' | 'error'>('idle');
+  const [imageError, setImageError] = useState<string | null>(null);
   const [compressionStats, setCompressionStats] = useState<{
     originalBytes: number;
     compressedBytes: number;
+    base64Bytes: number;
     width: number;
     height: number;
     format: string;
   } | null>(null);
-  const localPreviewRef = useRef<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const isBusyImage = imagePhase === 'compressing' || imagePhase === 'uploading';
+  const isCompressing = imagePhase === 'compressing';
 
-  const resetImageUploadState = () => {
-    if (localPreviewRef.current) {
-      URL.revokeObjectURL(localPreviewRef.current);
-      localPreviewRef.current = null;
-    }
-    setLocalPreviewUrl(null);
-    setCompressionStats(null);
-    setUploadError(null);
-    setUploadProgress(0);
+  const resetImageState = () => {
     setImagePhase('idle');
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+    setImageError(null);
+    setCompressionStats(null);
   };
-
-  useEffect(() => {
-    return () => {
-      if (localPreviewRef.current) {
-        URL.revokeObjectURL(localPreviewRef.current);
-        localPreviewRef.current = null;
-      }
-    };
-  }, []);
 
   const sortedCategories = [...categories].sort((a, b) => a.order - b.order);
   const catMap = Object.fromEntries(categories.map((c) => [c.id, c.name]));
@@ -125,13 +105,13 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       featured: false,
       order: products.length + 1,
     };
-    resetImageUploadState();
+    resetImageState();
     setEditing(prod);
     setSpecsText(prod.specs.join(', '));
   };
 
   const openEdit = (prod: Product) => {
-    resetImageUploadState();
+    resetImageState();
     setEditing({
       ...prod,
       bulkTiers: (prod.bulkTiers || []).map((t) => ({ ...t })),
@@ -171,50 +151,34 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     }
   };
 
-  const handleUploadImage = async (file: File) => {
-    setUploadError(null);
+  const handleSelectImage = async (file: File) => {
+    setImageError(null);
     setCompressionStats(null);
-    setUploadProgress(0);
     setImagePhase('compressing');
 
     try {
-      const result = await uploadImageToStorage(file, 'products', 800, 800, 100, {
-        onStageChange: (stage) => {
-          setImagePhase(stage);
-        },
-        onCompressed: (compressed) => {
-          if (localPreviewRef.current) {
-            URL.revokeObjectURL(localPreviewRef.current);
-          }
-          localPreviewRef.current = compressed.previewUrl;
-          setLocalPreviewUrl(compressed.previewUrl);
-          setCompressionStats({
-            originalBytes: compressed.originalBytes,
-            compressedBytes: compressed.compressedBytes,
-            width: compressed.width,
-            height: compressed.height,
-            format: compressed.mimeType === 'image/webp' ? 'WebP' : 'JPEG',
-          });
-        },
-        onProgress: (percent) => {
-          setUploadProgress(percent);
-        },
+      const result = await compressImageToBase64(file, PRODUCT_IMAGE_PRESET);
+      setEditing((prev) => (prev ? { ...prev, imageUrl: result.dataUrl } : null));
+      setCompressionStats({
+        originalBytes: result.originalBytes,
+        compressedBytes: result.compressedBytes,
+        base64Bytes: result.base64Bytes,
+        width: result.width,
+        height: result.height,
+        format: result.mimeType === 'image/webp' ? 'WebP' : 'JPEG',
       });
-
-      setEditing((prev) => (prev ? { ...prev, imageUrl: result.url } : null));
-      setUploadProgress(100);
-      setImagePhase('uploaded');
+      setImagePhase('ready');
       onNotify(
-        `Product image uploaded (${formatFileSize(result.compressedBytes)} ${
-          result.mimeType === 'image/webp' ? 'WebP' : 'JPEG'
-        }).`
+        `Image compressed to ${formatFileSize(result.compressedBytes)}. Click Save Product to store in Firestore.`
       );
     } catch (err) {
-      const formatted = formatStorageError(err, 'products');
-      setUploadError(formatted);
-      setUploadProgress(0);
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not compress this image. Please try another JPG, PNG, or WebP photo.';
+      setImageError(msg);
       setImagePhase('error');
-      onNotify(`Product upload failed (${formatted.code}).`, 'error');
+      onNotify(msg, 'error');
     }
   };
 
@@ -244,7 +208,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing) return;
+    if (!editing || isCompressing) return;
     if (!editing.name.trim() || !editing.sku.trim() || !editing.categoryId) {
       onNotify('Name, Model SKU, and Category are required.', 'error');
       return;
@@ -264,15 +228,20 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         id,
         specs: parsedSpecs,
       });
-      onNotify(editing.id ? 'Product updated.' : 'New product added.');
-      resetImageUploadState();
+      onNotify(editing.id ? 'Product updated in Firestore.' : 'New product saved to Firestore.');
+      resetImageState();
       setEditing(null);
     } catch {
-      onNotify('Failed to save product. Check all required fields and category.', 'error');
+      onNotify(
+        'Failed to save product. Verify fields and ensure updated firestore.rules are published in h21-cables Console.',
+        'error'
+      );
     } finally {
       setSaving(false);
     }
   };
+
+  const hasInlineImage = editing ? isDataUrl(editing.imageUrl) : false;
 
   return (
     <div className="space-y-5">
@@ -302,7 +271,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       {editing && (
         <form
           onSubmit={handleSave}
-          className="bg-slate-50 border border-slate-300 rounded-xl p-5 space-y-5"
+          className="bg-slate-50 border border-slate-300 rounded-xl p-4 sm:p-5 space-y-5"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900">
@@ -311,7 +280,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             <button
               type="button"
               onClick={() => {
-                resetImageUploadState();
+                resetImageState();
                 setEditing(null);
               }}
               className="p-1 text-slate-400 hover:text-slate-700"
@@ -442,22 +411,23 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               </select>
             </div>
 
+            {/* Direct Auto-Compressed Base64 Product Image Box */}
             <div className="sm:col-span-2 lg:col-span-3 space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <label className="block text-xs font-semibold text-slate-700">
-                  Product Image (Direct Upload)
+                  Product Image (Direct Upload — Saved in Firestore)
                 </label>
                 <span className="inline-flex items-center px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-[11px] font-semibold text-blue-950">
-                  Recommended: 800 × 800 px (1:1 Square) | Max Size: 100 KB (auto-compressed)
+                  Recommended: {PRODUCT_IMAGE_PRESET.maxWidth} × {PRODUCT_IMAGE_PRESET.maxHeight} px (1:1 Square) | Max Size: {PRODUCT_IMAGE_PRESET.maxKB} KB (auto-compressed)
                 </span>
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-start gap-4">
                 {/* Instant 1:1 Square Preview */}
                 <div className="relative w-28 h-28 sm:w-32 sm:h-32 mx-auto sm:mx-0 rounded-xl border border-slate-200 bg-slate-50 overflow-hidden flex items-center justify-center shrink-0">
-                  {localPreviewUrl || editing.imageUrl ? (
+                  {editing.imageUrl ? (
                     <img
-                      src={localPreviewUrl || editing.imageUrl}
+                      src={editing.imageUrl}
                       alt={editing.name || 'Product image preview'}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover object-center"
@@ -468,59 +438,54 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                       <span className="text-[10px] font-medium">1:1 Preview</span>
                     </div>
                   )}
-                  {isBusyImage && (
+                  {isCompressing && (
                     <div className="absolute inset-0 bg-slate-950/55 flex flex-col items-center justify-center text-white">
                       <Loader2 className="w-5 h-5 animate-spin mb-1" />
-                      <span className="text-[10px] font-semibold">
-                        {imagePhase === 'compressing' ? 'Compressing' : 'Uploading'}
-                      </span>
+                      <span className="text-[10px] font-semibold">Compressing</span>
                     </div>
                   )}
                 </div>
 
-                {/* Upload Controls + Size Stats + Backup URL */}
+                {/* Controls + Size Readout + Backup URL */}
                 <div className="flex-1 min-w-0 space-y-3">
                   <div className="flex flex-wrap items-center gap-2.5">
                     <label
                       className={`inline-flex items-center justify-center gap-2 px-4 min-h-[42px] rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
-                        isBusyImage
+                        isCompressing
                           ? 'bg-slate-200 text-slate-500 cursor-wait'
                           : 'bg-slate-900 text-white hover:bg-blue-900 cursor-pointer'
                       }`}
                     >
-                      {isBusyImage ? (
+                      {isCompressing ? (
                         <Loader2 className="w-4 h-4 animate-spin" />
                       ) : (
                         <Upload className="w-4 h-4" />
                       )}
                       <span>
-                        {imagePhase === 'compressing'
+                        {isCompressing
                           ? 'Compressing under 100 KB...'
-                          : imagePhase === 'uploading'
-                          ? `Uploading ${uploadProgress}%...`
-                          : localPreviewUrl || editing.imageUrl
+                          : editing.imageUrl
                           ? 'Change Image'
                           : 'Upload from Device'}
                       </span>
                       <input
-                        ref={fileInputRef}
                         type="file"
                         accept="image/*"
-                        disabled={isBusyImage}
+                        disabled={isCompressing}
                         className="sr-only"
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           e.target.value = '';
-                          if (file) void handleUploadImage(file);
+                          if (file) void handleSelectImage(file);
                         }}
                       />
                     </label>
 
-                    {(localPreviewUrl || editing.imageUrl) && !isBusyImage && (
+                    {editing.imageUrl && !isCompressing && (
                       <button
                         type="button"
                         onClick={() => {
-                          resetImageUploadState();
+                          resetImageState();
                           setEditing((prev) => (prev ? { ...prev, imageUrl: '' } : null));
                         }}
                         className="px-3 min-h-[42px] rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-rose-600 transition-colors"
@@ -530,62 +495,33 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     )}
                   </div>
 
-                  {/* Live Upload Progress Bar */}
-                  {imagePhase === 'uploading' && (
-                    <div className="space-y-1">
-                      <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                        <div
-                          className="h-full bg-blue-900 transition-all duration-150"
-                          style={{ width: `${uploadProgress}%` }}
-                        />
-                      </div>
-                      <p className="text-[11px] font-mono text-blue-900 tabular-nums">
-                        Uploading to products/... {uploadProgress}%
-                      </p>
-                    </div>
-                  )}
-
                   {/* Live Original vs Compressed Size Readout */}
-                  {compressionStats && (
-                    <div
-                      className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-medium tabular-nums ${
-                        imagePhase === 'uploaded'
-                          ? 'text-emerald-700'
-                          : imagePhase === 'error'
-                          ? 'text-slate-600'
-                          : 'text-blue-900'
-                      }`}
-                    >
-                      {imagePhase === 'uploaded' && (
-                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-                      )}
+                  {compressionStats ? (
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-medium text-emerald-700 tabular-nums">
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
                       <span>Original: {formatFileSize(compressionStats.originalBytes)}</span>
                       <span className="text-slate-300">→</span>
                       <span className="font-bold">
                         Compressed: {formatFileSize(compressionStats.compressedBytes)}
                       </span>
                       <span className="text-slate-400">
-                        ({compressionStats.width}×{compressionStats.height} {compressionStats.format})
+                        ({compressionStats.width}×{compressionStats.height} {compressionStats.format} · saved in Firestore)
                       </span>
                     </div>
-                  )}
+                  ) : hasInlineImage ? (
+                    <p className="text-[11px] font-medium text-slate-500 tabular-nums">
+                      Stored directly in Firestore ({formatFileSize(getStringByteSize(editing.imageUrl))} Base64).
+                    </p>
+                  ) : null}
 
-                  {/* Specific Storage / Compression Error Message (code + message + hint) */}
-                  {uploadError && (
+                  {/* Compression Error Alert */}
+                  {imageError && (
                     <div
                       role="alert"
-                      className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900 space-y-1"
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-start gap-2"
                     >
-                      <div className="flex items-start gap-2 font-bold">
-                        <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                        <span className="font-mono break-words">{uploadError.code}</span>
-                      </div>
-                      <p className="pl-6 text-[11px] text-rose-800 break-words leading-relaxed">
-                        {uploadError.message}
-                      </p>
-                      <p className="pl-6 text-[11px] text-rose-700 leading-relaxed">
-                        {uploadError.hint}
-                      </p>
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span className="leading-relaxed">{imageError}</span>
                     </div>
                   )}
 
@@ -600,22 +536,18 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                     <input
                       id="product-image-url-input"
                       type="text"
-                      maxLength={LIMITS.PRODUCT_IMAGE_MAX}
-                      value={editing.imageUrl}
+                      maxLength={LIMITS.IMAGE_URL_INPUT_MAX}
+                      value={hasInlineImage ? '' : editing.imageUrl}
                       onChange={(e) => {
                         const nextUrl = e.target.value;
-                        if (localPreviewRef.current) {
-                          URL.revokeObjectURL(localPreviewRef.current);
-                          localPreviewRef.current = null;
-                        }
-                        setLocalPreviewUrl(null);
-                        setCompressionStats(null);
-                        setUploadError(null);
-                        setUploadProgress(0);
-                        if (imagePhase !== 'idle') setImagePhase('idle');
+                        resetImageState();
                         setEditing({ ...editing, imageUrl: nextUrl });
                       }}
-                      placeholder="https://... (paste direct link if not uploading)"
+                      placeholder={
+                        hasInlineImage
+                          ? 'Using compressed photo above (paste https:// URL to replace)'
+                          : 'https://... (paste direct link if not uploading)'
+                      }
                       className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 focus:bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
                     />
                   </div>
@@ -712,7 +644,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  resetImageUploadState();
+                  resetImageState();
                   setEditing(null);
                 }}
                 className="px-4 h-10 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
@@ -721,11 +653,11 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={saving || isBusyImage}
+                disabled={saving || isCompressing}
                 className="inline-flex items-center gap-1.5 px-5 h-10 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:bg-emerald-300"
               >
                 <Save className="w-4 h-4" />
-                {isBusyImage ? 'Uploading Image...' : saving ? 'Saving...' : 'Save Product'}
+                {isCompressing ? 'Compressing...' : saving ? 'Saving...' : 'Save Product'}
               </button>
             </div>
           </div>

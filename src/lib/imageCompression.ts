@@ -1,12 +1,26 @@
-export const MAX_PRODUCT_IMAGE_DIMENSION = 800;
-/** Strictly under 100 KB in both decimal (100,000 B) and binary (102,400 B). */
-export const MAX_PRODUCT_IMAGE_BYTES = 99 * 1000;
+export const PRODUCT_IMAGE_PRESET = {
+  maxWidth: 800,
+  maxHeight: 800,
+  maxKB: 100,
+} as const;
 
-export interface CompressedImageResult {
-  file: File;
-  previewUrl: string;
+export const BANNER_DESKTOP_PRESET = {
+  maxWidth: 1600,
+  maxHeight: 900,
+  maxKB: 250,
+} as const;
+
+export const BANNER_MOBILE_PRESET = {
+  maxWidth: 1080,
+  maxHeight: 608,
+  maxKB: 150,
+} as const;
+
+export interface CompressedBase64Result {
+  dataUrl: string;
   originalBytes: number;
   compressedBytes: number;
+  base64Bytes: number;
   width: number;
   height: number;
   mimeType: 'image/webp' | 'image/jpeg';
@@ -26,15 +40,29 @@ export function formatFileSize(bytes: number): string {
   return `${(kb / 1024).toFixed(2)} MB`;
 }
 
-function buildCompressedFileName(originalName: string, mimeType: 'image/webp' | 'image/jpeg'): string {
-  const withoutExt = originalName.replace(/\.[^/.]+$/, '');
-  const sanitized = withoutExt
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
-  const ext = mimeType === 'image/webp' ? 'webp' : 'jpg';
-  return `${sanitized || 'image'}.${ext}`;
+export function isDataUrl(value: string | undefined): boolean {
+  return typeof value === 'string' && value.trimStart().startsWith('data:image/');
+}
+
+/** Exact UTF-8 byte size of a string stored inside a Firestore document field. */
+export function getStringByteSize(value: string | undefined): number {
+  if (!value) return 0;
+  return value.length;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Could not convert compressed image to Base64 data URL.'));
+      }
+    };
+    reader.onerror = () => reject(new Error('Failed to read compressed image data.'));
+    reader.readAsDataURL(blob);
+  });
 }
 
 function canvasToBlob(
@@ -132,7 +160,7 @@ async function compressWithFormat(
   let currentMaxH = maxHeight;
   const qualitySteps = [0.88, 0.8, 0.72, 0.64, 0.56, 0.48, 0.4, 0.32, 0.24, 0.18];
 
-  for (let pass = 0; pass < 5; pass++) {
+  for (let pass = 0; pass < 6; pass++) {
     const { width, height } = computeTargetDimensions(
       decoded.width,
       decoded.height,
@@ -179,13 +207,14 @@ async function compressWithFormat(
 }
 
 /**
- * Resizes an image within maxWidth × maxHeight (preserving aspect ratio) and compresses
- * via Canvas API (WebP preferred, JPEG fallback) strictly under maxKB.
+ * Resizes an image within maxWidth × maxHeight (preserving aspect ratio), compresses
+ * via Canvas API (WebP preferred, JPEG fallback) strictly under maxKB, and returns
+ * a Base64 data URL ready to be saved directly inside a Firestore document (Spark plan).
  */
-export async function compressImage(
+export async function compressImageToBase64(
   file: File,
   options: CompressImageOptions
-): Promise<CompressedImageResult> {
+): Promise<CompressedBase64Result> {
   if (!file.type.startsWith('image/') && !/\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(file.name)) {
     throw new Error('Please select a valid image file (JPG, PNG, or WebP).');
   }
@@ -209,17 +238,12 @@ export async function compressImage(
       );
     }
 
-    const fileName = buildCompressedFileName(file.name, compressed.actualMime);
-    const compressedFile = new File([compressed.blob], fileName, {
-      type: compressed.actualMime,
-      lastModified: Date.now(),
-    });
-
+    const dataUrl = await blobToDataUrl(compressed.blob);
     return {
-      file: compressedFile,
-      previewUrl: URL.createObjectURL(compressed.blob),
+      dataUrl,
       originalBytes: file.size,
       compressedBytes: compressed.blob.size,
+      base64Bytes: dataUrl.length,
       width: compressed.width,
       height: compressed.height,
       mimeType: compressed.actualMime,
@@ -227,15 +251,4 @@ export async function compressImage(
   } finally {
     decoded.cleanup();
   }
-}
-
-/**
- * Convenience wrapper for product thumbnails (max 800×800px, strictly under 100 KB).
- */
-export async function compressProductImage(file: File): Promise<CompressedImageResult> {
-  return compressImage(file, {
-    maxWidth: MAX_PRODUCT_IMAGE_DIMENSION,
-    maxHeight: MAX_PRODUCT_IMAGE_DIMENSION,
-    maxKB: 100,
-  });
 }

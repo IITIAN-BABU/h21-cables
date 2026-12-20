@@ -225,11 +225,28 @@ export function getSafeBannerLink(banner: Partial<Banner>): string {
 }
 
 function buildBannerPayload(banner: Omit<Banner, 'id' | 'updatedAt'>) {
-  const desktop = clamp(
-    banner.desktopImageUrl || banner.desktopImage || banner.mobileImageUrl || banner.mobileImage,
-    LIMITS.PRODUCT_IMAGE_MAX
-  );
-  const mobile = clamp(banner.mobileImageUrl || banner.mobileImage, LIMITS.PRODUCT_IMAGE_MAX);
+  const desktopRaw = (
+    banner.desktopImageUrl ||
+    banner.desktopImage ||
+    banner.mobileImageUrl ||
+    banner.mobileImage ||
+    ''
+  ).trim();
+  const mobileRaw = (banner.mobileImageUrl || banner.mobileImage || '').trim();
+
+  if (desktopRaw.length > LIMITS.BANNER_DESKTOP_IMAGE_MAX) {
+    throw new Error(
+      'Desktop banner image exceeds the safe Firestore size limit (250 KB compressed). Please upload a smaller image or use an HTTPS URL.'
+    );
+  }
+  if (mobileRaw.length > LIMITS.BANNER_MOBILE_IMAGE_MAX) {
+    throw new Error(
+      'Mobile banner image exceeds the safe Firestore size limit (150 KB compressed). Please upload a smaller image or use an HTTPS URL.'
+    );
+  }
+
+  const desktop = desktopRaw;
+  const mobile = mobileRaw;
   const linkUrl = clamp(banner.linkUrl, LIMITS.BANNER_LINK_MAX);
 
   const payload: Record<string, unknown> = {

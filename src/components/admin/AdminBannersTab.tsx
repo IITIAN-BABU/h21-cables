@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowDown,
@@ -26,12 +26,14 @@ import {
   saveBanner,
   saveBusinessSettings,
 } from '../../lib/catalogService';
-import { formatFileSize } from '../../lib/imageCompression';
 import {
-  FormattedStorageError,
-  formatStorageError,
-  uploadImageToStorage,
-} from '../../lib/storageUploader';
+  BANNER_DESKTOP_PRESET,
+  BANNER_MOBILE_PRESET,
+  compressImageToBase64,
+  formatFileSize,
+  getStringByteSize,
+  isDataUrl,
+} from '../../lib/imageCompression';
 import { Banner, BusinessSettings, LIMITS } from '../../types/catalog';
 
 interface AdminBannersTabProps {
@@ -42,32 +44,26 @@ interface AdminBannersTabProps {
 }
 
 type BannerSlot = 'desktop' | 'mobile';
-type UploadPhase = 'idle' | 'compressing' | 'uploading' | 'uploaded' | 'error';
+type CompressionPhase = 'idle' | 'compressing' | 'ready' | 'error';
 
-interface SlotUploadState {
-  phase: UploadPhase;
-  progress: number;
-  localPreviewUrl: string | null;
-  error: FormattedStorageError | null;
+interface SlotState {
+  phase: CompressionPhase;
+  error: string | null;
   stats: {
     originalBytes: number;
     compressedBytes: number;
+    base64Bytes: number;
     width: number;
     height: number;
     format: string;
   } | null;
 }
 
-const EMPTY_SLOT_STATE: SlotUploadState = {
+const EMPTY_SLOT_STATE: SlotState = {
   phase: 'idle',
-  progress: 0,
-  localPreviewUrl: null,
   error: null,
   stats: null,
 };
-
-const DESKTOP_KB_PRESETS = [150, 200, 250] as const;
-const MOBILE_MAX_KB = 150;
 
 export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
   banners,
@@ -77,8 +73,7 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
 }) => {
   const [editing, setEditing] = useState<Banner | null>(null);
   const [saving, setSaving] = useState(false);
-  const [desktopMaxKB, setDesktopMaxKB] = useState<number>(250);
-  const [slotStates, setSlotStates] = useState<Record<BannerSlot, SlotUploadState>>({
+  const [slotStates, setSlotStates] = useState<Record<BannerSlot, SlotState>>({
     desktop: EMPTY_SLOT_STATE,
     mobile: EMPTY_SLOT_STATE,
   });
@@ -86,52 +81,20 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
     String(settings.bannerIntervalSeconds ?? 4)
   );
 
-  const previewUrlsRef = useRef<Record<BannerSlot, string | null>>({
-    desktop: null,
-    mobile: null,
-  });
-  const fileInputRefs = useRef<Record<BannerSlot, HTMLInputElement | null>>({
-    desktop: null,
-    mobile: null,
-  });
-
   useEffect(() => {
     setIntervalInput(String(settings.bannerIntervalSeconds ?? 4));
   }, [settings.bannerIntervalSeconds]);
 
-  // Clean up object URLs on unmount
-  useEffect(() => {
-    return () => {
-      if (previewUrlsRef.current.desktop) URL.revokeObjectURL(previewUrlsRef.current.desktop);
-      if (previewUrlsRef.current.mobile) URL.revokeObjectURL(previewUrlsRef.current.mobile);
-    };
-  }, []);
-
-  const resetSlotState = (slot?: BannerSlot) => {
-    const slots: BannerSlot[] = slot ? [slot] : ['desktop', 'mobile'];
-    for (const s of slots) {
-      if (previewUrlsRef.current[s]) {
-        URL.revokeObjectURL(previewUrlsRef.current[s]!);
-        previewUrlsRef.current[s] = null;
-      }
-      if (fileInputRefs.current[s]) {
-        fileInputRefs.current[s]!.value = '';
-      }
+  const resetSlotStates = (slot?: BannerSlot) => {
+    if (!slot) {
+      setSlotStates({ desktop: EMPTY_SLOT_STATE, mobile: EMPTY_SLOT_STATE });
+      return;
     }
-    setSlotStates((prev) => {
-      const next = { ...prev };
-      for (const s of slots) {
-        next[s] = EMPTY_SLOT_STATE;
-      }
-      return next;
-    });
+    setSlotStates((prev) => ({ ...prev, [slot]: EMPTY_SLOT_STATE }));
   };
 
-  const isAnyUploading =
-    slotStates.desktop.phase === 'compressing' ||
-    slotStates.desktop.phase === 'uploading' ||
-    slotStates.mobile.phase === 'compressing' ||
-    slotStates.mobile.phase === 'uploading';
+  const isCompressing =
+    slotStates.desktop.phase === 'compressing' || slotStates.mobile.phase === 'compressing';
 
   const sorted = [...banners].sort((a, b) => a.order - b.order);
   const isAtLimit = sorted.length >= LIMITS.BANNER_COUNT_MAX;
@@ -141,7 +104,7 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
       onNotify(`Maximum ${LIMITS.BANNER_COUNT_MAX} banners allowed.`, 'error');
       return;
     }
-    resetSlotState();
+    resetSlotStates();
     setEditing({
       id: '',
       title: '',
@@ -154,7 +117,7 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
   };
 
   const openEdit = (banner: Banner) => {
-    resetSlotState();
+    resetSlotStates();
     setEditing({
       id: banner.id,
       title: banner.title || '',
@@ -166,94 +129,60 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
     });
   };
 
-  const handleUpload = async (file: File, slot: BannerSlot) => {
-    const maxWidth = slot === 'desktop' ? 1600 : 1080;
-    const maxHeight = slot === 'desktop' ? 900 : 608;
-    const maxKB = slot === 'desktop' ? desktopMaxKB : MOBILE_MAX_KB;
-
+  const handleSelectImage = async (file: File, slot: BannerSlot) => {
+    const preset = slot === 'desktop' ? BANNER_DESKTOP_PRESET : BANNER_MOBILE_PRESET;
     setSlotStates((prev) => ({
       ...prev,
-      [slot]: {
-        ...prev[slot],
-        phase: 'compressing',
-        progress: 0,
-        error: null,
-        stats: null,
-      },
+      [slot]: { phase: 'compressing', error: null, stats: null },
     }));
 
     try {
-      const result = await uploadImageToStorage(file, 'banners', maxWidth, maxHeight, maxKB, {
-        onStageChange: (stage) => {
-          setSlotStates((prev) => ({
-            ...prev,
-            [slot]: { ...prev[slot], phase: stage },
-          }));
-        },
-        onCompressed: (compressed) => {
-          if (previewUrlsRef.current[slot]) {
-            URL.revokeObjectURL(previewUrlsRef.current[slot]!);
-          }
-          previewUrlsRef.current[slot] = compressed.previewUrl;
-          setSlotStates((prev) => ({
-            ...prev,
-            [slot]: {
-              ...prev[slot],
-              localPreviewUrl: compressed.previewUrl,
-              stats: {
-                originalBytes: compressed.originalBytes,
-                compressedBytes: compressed.compressedBytes,
-                width: compressed.width,
-                height: compressed.height,
-                format: compressed.mimeType === 'image/webp' ? 'WebP' : 'JPEG',
-              },
-            },
-          }));
-        },
-        onProgress: (percent) => {
-          setSlotStates((prev) => ({
-            ...prev,
-            [slot]: { ...prev[slot], progress: percent },
-          }));
-        },
-      });
-
+      const result = await compressImageToBase64(file, preset);
       setEditing((prev) =>
         prev
           ? {
               ...prev,
-              desktopImageUrl: slot === 'desktop' ? result.url : prev.desktopImageUrl,
-              mobileImageUrl: slot === 'mobile' ? result.url : prev.mobileImageUrl,
+              desktopImageUrl: slot === 'desktop' ? result.dataUrl : prev.desktopImageUrl,
+              mobileImageUrl: slot === 'mobile' ? result.dataUrl : prev.mobileImageUrl,
             }
           : null
       );
       setSlotStates((prev) => ({
         ...prev,
-        [slot]: { ...prev[slot], phase: 'uploaded', progress: 100 },
-      }));
-      onNotify(
-        `${slot === 'desktop' ? 'Desktop' : 'Mobile'} banner uploaded (${formatFileSize(
-          result.compressedBytes
-        )} ${result.mimeType === 'image/webp' ? 'WebP' : 'JPEG'}).`
-      );
-    } catch (err) {
-      const formatted = formatStorageError(err, 'banners');
-      setSlotStates((prev) => ({
-        ...prev,
         [slot]: {
-          ...prev[slot],
-          phase: 'error',
-          progress: 0,
-          error: formatted,
+          phase: 'ready',
+          error: null,
+          stats: {
+            originalBytes: result.originalBytes,
+            compressedBytes: result.compressedBytes,
+            base64Bytes: result.base64Bytes,
+            width: result.width,
+            height: result.height,
+            format: result.mimeType === 'image/webp' ? 'WebP' : 'JPEG',
+          },
         },
       }));
-      onNotify(`${slot === 'desktop' ? 'Desktop' : 'Mobile'} upload failed (${formatted.code}).`, 'error');
+      onNotify(
+        `${slot === 'desktop' ? 'Desktop' : 'Mobile'} banner compressed to ${formatFileSize(
+          result.compressedBytes
+        )}. Click Save Banner to store in Firestore.`
+      );
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not compress this image. Please try another JPG, PNG, or WebP photo.';
+      setSlotStates((prev) => ({
+        ...prev,
+        [slot]: { phase: 'error', error: msg, stats: null },
+      }));
+      onNotify(msg, 'error');
     }
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing || isAnyUploading) return;
+    if (!editing || isCompressing) return;
 
     if (!editing.id && isAtLimit) {
       onNotify(`Maximum ${LIMITS.BANNER_COUNT_MAX} banners allowed.`, 'error');
@@ -263,7 +192,7 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
     const desktopUrl = (editing.desktopImageUrl || '').trim();
     const mobileUrl = (editing.mobileImageUrl || '').trim();
     if (!desktopUrl && !mobileUrl) {
-      onNotify('Please upload or provide at least a Desktop or Mobile image URL.', 'error');
+      onNotify('Please upload or provide at least a Desktop or Mobile image.', 'error');
       return;
     }
 
@@ -287,11 +216,15 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
         order: editing.order,
         active: editing.active,
       });
-      onNotify(editing.id ? 'Banner updated.' : 'Banner added.');
-      resetSlotState();
+      onNotify(editing.id ? 'Banner updated in Firestore.' : 'Banner saved to Firestore.');
+      resetSlotStates();
       setEditing(null);
-    } catch {
-      onNotify('Failed to save banner.', 'error');
+    } catch (err) {
+      const msg =
+        err instanceof Error && !err.message.startsWith('{')
+          ? err.message
+          : 'Failed to save banner. If you just updated the app, re-publish firestore.rules in h21-cables Console.';
+      onNotify(msg, 'error');
     } finally {
       setSaving(false);
     }
@@ -396,7 +329,7 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
     try {
       await removeBanner(banner.id);
       if (editing?.id === banner.id) {
-        resetSlotState();
+        resetSlotStates();
         setEditing(null);
       }
       onNotify('Banner deleted.');
@@ -407,63 +340,41 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
     }
   };
 
-  const previewDesktopSrc = editing
-    ? slotStates.desktop.localPreviewUrl || getBannerDesktopImage(editing)
-    : '';
-  const previewMobileSrc = editing
-    ? slotStates.mobile.localPreviewUrl ||
-      editing.mobileImageUrl?.trim() ||
-      slotStates.desktop.localPreviewUrl ||
-      getBannerMobileImage(editing)
-    : '';
+  const previewDesktopSrc = editing ? getBannerDesktopImage(editing) : '';
+  const previewMobileSrc = editing ? getBannerMobileImage(editing) : '';
   const previewSafeLink = editing ? getSafeBannerLink(editing) : '';
+  const combinedDocBytes = editing
+    ? getStringByteSize(editing.desktopImageUrl) + getStringByteSize(editing.mobileImageUrl)
+    : 0;
 
   const renderSlotUploader = (slot: BannerSlot) => {
     if (!editing) return null;
     const isDesktop = slot === 'desktop';
+    const preset = isDesktop ? BANNER_DESKTOP_PRESET : BANNER_MOBILE_PRESET;
     const state = slotStates[slot];
-    const isBusy = state.phase === 'compressing' || state.phase === 'uploading';
-    const urlValue = isDesktop ? editing.desktopImageUrl : editing.mobileImageUrl || '';
-    const maxKBLabel = isDesktop ? desktopMaxKB : MOBILE_MAX_KB;
+    const isBusy = state.phase === 'compressing';
+    const currentValue = isDesktop ? editing.desktopImageUrl : editing.mobileImageUrl || '';
+    const hasInlineDataUrl = isDataUrl(currentValue);
     const guideText = isDesktop
-      ? `Recommended: 1600 × 900 px (16:9) | Max Size: ${maxKBLabel} KB (auto-compressed)`
-      : `Recommended: 1080 × 608 px (16:9 / 4:3) | Max Size: ${maxKBLabel} KB (auto-compressed)`;
+      ? `Recommended: ${preset.maxWidth} × ${preset.maxHeight} px (16:9) | Max Size: ${preset.maxKB} KB (auto-compressed)`
+      : `Recommended: ${preset.maxWidth} × ${preset.maxHeight} px (16:9 / 4:3) | Max Size: ${preset.maxKB} KB (auto-compressed)`;
 
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
-            {isDesktop ? <Monitor className="w-3.5 h-3.5 text-blue-900" /> : <Smartphone className="w-3.5 h-3.5 text-blue-900" />}
-            <span>{isDesktop ? 'Desktop Banner Image *' : 'Mobile Banner Image (Optional)'}</span>
-          </div>
-
-          {isDesktop && (
-            <div className="flex items-center gap-1.5 text-[11px] text-slate-600">
-              <label htmlFor="desktop-max-kb" className="font-medium whitespace-nowrap">
-                Target:
-              </label>
-              <select
-                id="desktop-max-kb"
-                value={desktopMaxKB}
-                disabled={isBusy}
-                onChange={(e) => setDesktopMaxKB(Number(e.target.value))}
-                className="h-7 px-1.5 rounded-md border border-slate-300 bg-slate-50 font-mono text-[11px] font-bold text-slate-800"
-              >
-                {DESKTOP_KB_PRESETS.map((kb) => (
-                  <option key={kb} value={kb}>
-                    ≤ {kb} KB
-                  </option>
-                ))}
-              </select>
-            </div>
+        <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800">
+          {isDesktop ? (
+            <Monitor className="w-3.5 h-3.5 text-blue-900" />
+          ) : (
+            <Smartphone className="w-3.5 h-3.5 text-blue-900" />
           )}
+          <span>{isDesktop ? 'Desktop Banner Image *' : 'Mobile Banner Image (Optional)'}</span>
         </div>
 
         <span className="inline-flex items-center px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-[11px] font-semibold text-blue-950">
           {guideText}
         </span>
 
-        {/* Direct Upload Button */}
+        {/* Direct File Select Button */}
         <div className="flex flex-wrap items-center gap-2">
           <label
             className={`inline-flex items-center justify-center gap-2 px-3.5 min-h-[40px] rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
@@ -478,18 +389,13 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
               <Upload className="w-4 h-4" />
             )}
             <span>
-              {state.phase === 'compressing'
+              {isBusy
                 ? 'Compressing...'
-                : state.phase === 'uploading'
-                ? `Uploading ${state.progress}%`
-                : urlValue || state.localPreviewUrl
-                ? `Replace ${isDesktop ? 'Desktop' : 'Mobile'}`
+                : currentValue
+                ? `Change ${isDesktop ? 'Desktop' : 'Mobile'}`
                 : `Upload ${isDesktop ? 'Desktop' : 'Mobile'}`}
             </span>
             <input
-              ref={(el) => {
-                fileInputRefs.current[slot] = el;
-              }}
               type="file"
               accept="image/*"
               disabled={isBusy}
@@ -497,16 +403,16 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 e.target.value = '';
-                if (file) void handleUpload(file, slot);
+                if (file) void handleSelectImage(file, slot);
               }}
             />
           </label>
 
-          {(urlValue || state.localPreviewUrl) && !isBusy && (
+          {currentValue && !isBusy && (
             <button
               type="button"
               onClick={() => {
-                resetSlotState(slot);
+                resetSlotStates(slot);
                 setEditing((prev) =>
                   prev
                     ? {
@@ -524,62 +430,35 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
           )}
         </div>
 
-        {/* Live Upload Progress Bar */}
-        {state.phase === 'uploading' && (
-          <div className="space-y-1">
-            <div className="h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-              <div
-                className="h-full bg-blue-900 transition-all duration-150"
-                style={{ width: `${state.progress}%` }}
-              />
-            </div>
-            <p className="text-[11px] font-mono text-blue-900 tabular-nums">
-              Uploading to banners/... {state.progress}%
-            </p>
-          </div>
-        )}
-
         {/* Live Original vs Compressed Size Readout */}
-        {state.stats && (
-          <div
-            className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium tabular-nums ${
-              state.phase === 'uploaded'
-                ? 'text-emerald-700'
-                : state.phase === 'error'
-                ? 'text-slate-600'
-                : 'text-blue-900'
-            }`}
-          >
-            {state.phase === 'uploaded' && (
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
-            )}
+        {state.stats ? (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-medium text-emerald-700 tabular-nums">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
             <span>Original: {formatFileSize(state.stats.originalBytes)}</span>
             <span className="text-slate-300">→</span>
             <span className="font-bold">Compressed: {formatFileSize(state.stats.compressedBytes)}</span>
             <span className="text-slate-400">
-              ({state.stats.width}×{state.stats.height} {state.stats.format})
+              ({state.stats.width}×{state.stats.height} {state.stats.format} · saved in Firestore)
             </span>
           </div>
-        )}
+        ) : hasInlineDataUrl ? (
+          <p className="text-[11px] font-medium text-slate-500 tabular-nums">
+            Stored directly in Firestore ({formatFileSize(getStringByteSize(currentValue))} Base64).
+          </p>
+        ) : null}
 
-        {/* Visible Firebase Storage / Compression Error Box */}
+        {/* Visible Compression Error Box */}
         {state.error && (
           <div
             role="alert"
-            className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-900 space-y-1"
+            className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-start gap-2"
           >
-            <div className="flex items-start gap-2 font-bold">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <span className="font-mono break-words">{state.error.code}</span>
-            </div>
-            <p className="pl-6 text-[11px] text-rose-800 break-words leading-relaxed">
-              {state.error.message}
-            </p>
-            <p className="pl-6 text-[11px] text-rose-700 leading-relaxed">{state.error.hint}</p>
+            <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+            <span className="leading-relaxed">{state.error}</span>
           </div>
         )}
 
-        {/* Manual Image URL Backup Input */}
+        {/* Optional Image URL Backup Input */}
         <div>
           <label
             htmlFor={`banner-${slot}-url-input`}
@@ -590,11 +469,11 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
           <input
             id={`banner-${slot}-url-input`}
             type="text"
-            maxLength={LIMITS.PRODUCT_IMAGE_MAX}
-            value={urlValue}
+            maxLength={LIMITS.IMAGE_URL_INPUT_MAX}
+            value={hasInlineDataUrl ? '' : currentValue}
             onChange={(e) => {
               const nextUrl = e.target.value;
-              resetSlotState(slot);
+              resetSlotStates(slot);
               setEditing((prev) =>
                 prev
                   ? {
@@ -606,7 +485,9 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
               );
             }}
             placeholder={
-              isDesktop
+              hasInlineDataUrl
+                ? 'Using compressed photo above (paste https:// URL to replace)'
+                : isDesktop
                 ? 'https://... (paste 16:9 URL if not uploading)'
                 : 'Falls back to desktop image if blank'
             }
@@ -633,7 +514,8 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Clean image-only slides with zero overlaid text. Maximum {LIMITS.BANNER_COUNT_MAX} banners.
+            Clean image-only slides saved directly in Firestore (no Storage required). Max{' '}
+            {LIMITS.BANNER_COUNT_MAX} banners.
           </p>
         </div>
 
@@ -661,9 +543,9 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
       {/* Ratio Guide & Global Auto-Slide Engine Controls */}
       <div className="grid lg:grid-cols-12 gap-4 items-stretch">
         <div className="lg:col-span-7 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3.5 flex flex-col justify-center">
-          <p className="text-[11px] font-bold text-amber-900">Recommended Banner Ratios & Compression</p>
+          <p className="text-[11px] font-bold text-amber-900">Recommended Banner Ratios & Auto-Compression</p>
           <p className="mt-0.5 text-xs font-semibold text-amber-950 font-mono">
-            Desktop: 1600×900 (≤ 250 KB) | Mobile: 1080×608 (≤ 150 KB)
+            Desktop: 1600×900 (&lt; 250 KB) | Mobile: 1080×608 (&lt; 150 KB)
           </p>
         </div>
 
@@ -721,14 +603,15 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
               <h3 className="text-sm font-bold text-slate-900">
                 {editing.id ? 'Edit Promotional Banner' : 'New Promotional Banner'}
               </h3>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Images are auto-compressed in your browser and uploaded to Firebase Storage (banners/).
+              <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                Auto-compressed to Base64 WebP/JPEG and stored in Firestore · Doc image size:{' '}
+                {formatFileSize(combinedDocBytes)} / 1 MB limit
               </p>
             </div>
             <button
               type="button"
               onClick={() => {
-                resetSlotState();
+                resetSlotStates();
                 setEditing(null);
               }}
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60"
@@ -820,7 +703,6 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
             </div>
 
             <div className="grid lg:grid-cols-12 gap-4 items-start">
-              {/* Desktop 16:9 Preview */}
               <div className="lg:col-span-8 space-y-1.5">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
                   <Monitor className="w-3.5 h-3.5" />
@@ -836,13 +718,12 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
-                      Upload or add a Desktop image to preview
+                      Select or add a Desktop image to preview
                     </div>
                   )}
                 </div>
               </div>
 
-              {/* Mobile 4:3 Preview */}
               <div className="lg:col-span-4 space-y-1.5">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
                   <Smartphone className="w-3.5 h-3.5" />
@@ -858,7 +739,7 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-xs text-slate-400 px-4 text-center">
-                      Upload Mobile or Desktop image
+                      Select Mobile or Desktop image
                     </div>
                   )}
                 </div>
@@ -870,7 +751,7 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
             <button
               type="button"
               onClick={() => {
-                resetSlotState();
+                resetSlotStates();
                 setEditing(null);
               }}
               className="px-4 h-10 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
@@ -879,11 +760,11 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
             </button>
             <button
               type="submit"
-              disabled={saving || isAnyUploading}
+              disabled={saving || isCompressing}
               className="inline-flex items-center gap-1.5 px-5 h-10 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:bg-emerald-300"
             >
               <Save className="w-4 h-4" />
-              {isAnyUploading ? 'Uploading Image...' : saving ? 'Saving...' : 'Save Banner'}
+              {isCompressing ? 'Compressing...' : saving ? 'Saving...' : 'Save Banner'}
             </button>
           </div>
         </form>
