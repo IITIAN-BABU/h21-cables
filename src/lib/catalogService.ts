@@ -1,7 +1,7 @@
 import {
-  collection,
   deleteDoc,
   doc,
+  getDoc,
   serverTimestamp,
   setDoc,
   writeBatch,
@@ -274,6 +274,14 @@ export async function removeCategory(id: string): Promise<void> {
 export async function saveProduct(prod: Product): Promise<void> {
   const path = `products/${prod.id}`;
   try {
+    const catRef = doc(db, 'categories', prod.categoryId);
+    const catSnap = await getDoc(catRef);
+    if (!catSnap.exists()) {
+      const defaultCat = DEFAULT_CATEGORIES.find((c) => c.id === prod.categoryId);
+      if (defaultCat) {
+        await setDoc(catRef, buildCategoryPayload(defaultCat));
+      }
+    }
     await setDoc(doc(db, 'products', prod.id), buildProductPayload(prod));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -308,9 +316,9 @@ export async function removeBanner(id: string): Promise<void> {
 }
 
 export async function saveBusinessSettings(settings: BusinessSettings): Promise<void> {
-  const path = 'settings/business';
+  const path = 'businessSettings/default';
   try {
-    await setDoc(doc(db, 'settings', 'business'), buildSettingsPayload(settings));
+    await setDoc(doc(db, 'businessSettings', 'default'), buildSettingsPayload(settings));
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -326,7 +334,7 @@ export async function seedStarterCatalogToCloud(): Promise<void> {
     for (const cat of DEFAULT_CATEGORIES) {
       catBatch.set(doc(db, 'categories', cat.id), buildCategoryPayload(cat));
     }
-    catBatch.set(doc(db, 'settings', 'business'), buildSettingsPayload(DEFAULT_BUSINESS_SETTINGS));
+    catBatch.set(doc(db, 'businessSettings', 'default'), buildSettingsPayload(DEFAULT_BUSINESS_SETTINGS));
     await catBatch.commit();
 
     const prodBatch = writeBatch(db);

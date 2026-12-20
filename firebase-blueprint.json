@@ -281,13 +281,9 @@
       "schema": { "$ref": "#/entities/Banner" },
       "description": "Publicly readable promo carousel banners; writable only by verified admins."
     },
-    "/settings/{settingId}": {
+    "/businessSettings/{settingId}": {
       "schema": { "$ref": "#/entities/BusinessSettings" },
-      "description": "Public business profile and contact document stored at /settings/business."
-    },
-    "/admins/{userId}": {
-      "schema": { "$ref": "#/entities/AdminRecord" },
-      "description": "Locked admin allowlist checked by security rules."
+      "description": "Public business profile and contact document stored at /businessSettings/default."
     }
   }
 }

@@ -1,21 +1,28 @@
 import React, { useState } from 'react';
-import { signInWithPopup, signOut, User } from 'firebase/auth';
+import {
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signOut,
+  User,
+} from 'firebase/auth';
 import {
   ArrowLeft,
   CheckCircle2,
   CloudUpload,
+  Eye,
+  EyeOff,
   FolderKanban,
   Image as ImageIcon,
+  Lock,
   LogOut,
+  Mail,
   Package,
   Settings,
-  ShieldAlert,
   ShieldCheck,
 } from 'lucide-react';
-import { auth, googleProvider } from '../lib/firebase';
+import { auth } from '../lib/firebase';
 import { seedStarterCatalogToCloud } from '../lib/catalogService';
 import {
-  ADMIN_OWNER_EMAIL,
   Banner,
   BusinessSettings,
   Category,
@@ -40,6 +47,25 @@ interface AdminPanelProps {
 
 type AdminTab = 'products' | 'categories' | 'banners' | 'business';
 
+function formatAuthError(code: string): string {
+  switch (code) {
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'Incorrect email or password. Please check your credentials.';
+    case 'auth/invalid-email':
+      return 'Please enter a valid email address.';
+    case 'auth/too-many-requests':
+      return 'Too many failed attempts. Please wait a moment and try again.';
+    case 'auth/operation-not-allowed':
+      return 'Email/Password sign-in is not enabled yet in Firebase Console (h21-cables).';
+    case 'auth/network-request-failed':
+      return 'Network error. Please check your internet connection.';
+    default:
+      return 'Sign-in failed. Please verify your Firebase Auth setup and credentials.';
+  }
+}
+
 export const AdminPanel: React.FC<AdminPanelProps> = ({
   user,
   authReady,
@@ -52,6 +78,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   onBack,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTab>('products');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [resetSent, setResetSent] = useState('');
   const [signingIn, setSigningIn] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null);
@@ -63,14 +94,47 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     }, 4500);
   };
 
-  const handleGoogleSignIn = async () => {
+  const handleEmailSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setResetSent('');
+
+    if (!email.trim() || !password) {
+      setAuthError('Please enter both your admin email and password.');
+      return;
+    }
+
     setSigningIn(true);
     try {
-      await signInWithPopup(auth, googleProvider);
-    } catch {
-      notify('Sign-in was cancelled or blocked. Please allow popups and try again.', 'error');
+      await signInWithEmailAndPassword(auth, email.trim(), password);
+      setPassword('');
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      setAuthError(formatAuthError(code));
     } finally {
       setSigningIn(false);
+    }
+  };
+
+  const handlePasswordReset = async () => {
+    setAuthError('');
+    setResetSent('');
+    if (!email.trim()) {
+      setAuthError('Enter your admin email address first, then click Forgot Password.');
+      return;
+    }
+    try {
+      await sendPasswordResetEmail(auth, email.trim());
+      setResetSent(`Password reset link sent to ${email.trim()}.`);
+    } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code: unknown }).code)
+          : '';
+      setAuthError(formatAuthError(code));
     }
   };
 
@@ -78,9 +142,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     setSeeding(true);
     try {
       await seedStarterCatalogToCloud();
-      notify('Starter data cable catalog saved to Firebase Firestore.');
+      notify('Starter data cable catalog saved to Firebase Firestore (h21-cables).');
     } catch {
-      notify('Failed to initialize catalog in Firestore. Check permissions and try again.', 'error');
+      notify(
+        'Failed to save starter catalog. Check Firestore Rules in your h21-cables console.',
+        'error'
+      );
     } finally {
       setSeeding(false);
     }
@@ -100,10 +167,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     );
   }
 
-  // Not signed in
-  if (!user) {
+  // Not signed in -> Email/Password Login
+  if (!user || !isAuthorizedAdmin) {
     return (
-      <div className="max-w-md mx-auto px-4 py-14 sm:py-20">
+      <div className="max-w-md mx-auto px-4 py-12 sm:py-16">
         <button
           type="button"
           onClick={onBack}
@@ -112,55 +179,98 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <ArrowLeft className="w-4 h-4" />
           Back to Catalog
         </button>
-        <div className="bg-white border border-slate-200 rounded-2xl p-7 text-center shadow-xs">
-          <div className="mx-auto w-12 h-12 rounded-xl bg-slate-900 text-white flex items-center justify-center mb-4">
-            <ShieldCheck className="w-6 h-6" />
-          </div>
-          <h1 className="text-xl font-extrabold text-slate-900">Owner Admin Panel</h1>
-          <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-            Sign in with your authorized Google account to manage categories, products, banners, wholesale pricing, and lock your live factory GPS location.
-          </p>
-          <button
-            type="button"
-            disabled={signingIn}
-            onClick={handleGoogleSignIn}
-            className="mt-6 w-full h-12 px-5 rounded-xl bg-slate-900 text-white text-sm font-bold hover:bg-blue-900 disabled:bg-slate-400 transition-colors"
-          >
-            {signingIn ? 'Opening Google Sign-In...' : 'Sign in with Google'}
-          </button>
-        </div>
-      </div>
-    );
-  }
 
-  // Signed in but unauthorized
-  if (!isAuthorizedAdmin) {
-    return (
-      <div className="max-w-md mx-auto px-4 py-14 sm:py-20">
-        <div className="bg-white border border-slate-200 rounded-2xl p-7 text-center">
-          <div className="mx-auto w-12 h-12 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center mb-4">
-            <ShieldAlert className="w-6 h-6" />
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-xs">
+          <div className="text-center">
+            <div className="mx-auto w-12 h-12 rounded-xl bg-slate-900 text-white flex items-center justify-center mb-4">
+              <ShieldCheck className="w-6 h-6" />
+            </div>
+            <h1 className="text-xl font-extrabold text-slate-900">Admin Panel Login</h1>
+            <p className="mt-1.5 text-xs sm:text-sm text-slate-600 leading-relaxed">
+              Sign in with your admin email and password to manage {settings.businessName}.
+            </p>
           </div>
-          <h1 className="text-lg font-extrabold text-slate-900">Access Restricted</h1>
-          <p className="mt-2 text-sm text-slate-600 leading-relaxed">
-            You are signed in as <strong className="text-slate-900">{user.email}</strong>, which is not authorized to edit {settings.businessName}. Please sign in with the owner account ({ADMIN_OWNER_EMAIL}).
+
+          <form onSubmit={handleEmailSignIn} className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="admin-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
+                Admin Email
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="admin-email"
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="admin@h21.in"
+                  className="w-full h-11 pl-10 pr-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-900 focus:border-blue-900"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label htmlFor="admin-password" className="block text-xs font-semibold text-slate-700">
+                  Password
+                </label>
+                <button
+                  type="button"
+                  onClick={handlePasswordReset}
+                  className="text-[11px] font-semibold text-blue-900 hover:underline"
+                >
+                  Forgot password?
+                </button>
+              </div>
+              <div className="relative">
+                <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter your password"
+                  className="w-full h-11 pl-10 pr-10 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-900 focus:border-blue-900"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {authError && (
+              <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+                {authError}
+              </p>
+            )}
+
+            {resetSent && (
+              <p className="text-xs font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
+                {resetSent}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={signingIn}
+              className="w-full h-12 px-5 rounded-xl bg-slate-900 text-white text-sm font-bold hover:bg-blue-900 disabled:bg-slate-400 transition-colors"
+            >
+              {signingIn ? 'Signing in...' : 'Sign In to Admin Panel'}
+            </button>
+          </form>
+
+          <p className="mt-5 text-[11px] text-center text-slate-500 leading-relaxed">
+            Connected to Firebase project <span className="font-mono font-semibold text-slate-700">h21-cables</span>. Create authorized admin accounts in Firebase Authentication &rarr; Users.
           </p>
-          <div className="mt-6 flex items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={onBack}
-              className="px-4 h-10 rounded-lg border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-50"
-            >
-              Back to Catalog
-            </button>
-            <button
-              type="button"
-              onClick={() => signOut(auth)}
-              className="px-4 h-10 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-slate-800"
-            >
-              Switch Account
-            </button>
-          </div>
         </div>
       </div>
     );
@@ -191,7 +301,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               {settings.businessName} — Admin
             </h1>
             <p className="text-xs text-slate-500 mt-0.5">
-              Signed in as {user.email}
+              Signed in as {user.email} · Project: <span className="font-mono">h21-cables</span>
             </p>
           </div>
         </div>
@@ -210,9 +320,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {!isCloudSeeded && (
         <div className="mt-6 bg-amber-50 border border-amber-200 rounded-xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
-            <h2 className="text-sm font-bold text-amber-950">Initialize Your Cloud Catalog</h2>
+            <h2 className="text-sm font-bold text-amber-950">Firestore Database is Empty</h2>
             <p className="text-xs text-amber-900/80 leading-relaxed max-w-2xl">
-              Your storefront is currently displaying the starter data cable preview. Click once to save the 5 data cable categories, 4 sample products, 2 banners, and business profile to Firebase Firestore so you can edit everything live.
+              Your storefront is currently showing the 4 sample data cable products as a fallback. Click once to save the 5 data cable categories, 4 sample products, 2 hero banners, and default business profile directly into your <span className="font-mono font-semibold">h21-cables</span> Firestore database.
             </p>
           </div>
           <button
@@ -222,7 +332,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             className="inline-flex items-center justify-center gap-2 px-5 h-11 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-blue-900 disabled:bg-slate-400 transition-colors whitespace-nowrap shrink-0"
           >
             <CloudUpload className="w-4 h-4" />
-            <span>{seeding ? 'Saving to Firestore...' : 'Save Starter Catalog to Cloud'}</span>
+            <span>{seeding ? 'Saving to Firestore...' : 'Seed Starter Catalog'}</span>
           </button>
         </div>
       )}
@@ -266,7 +376,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <AdminProductsTab
             products={products}
             categories={categories}
-            isCloudReady={isCloudSeeded}
+            isCloudReady={true}
             onNotify={notify}
           />
         )}
@@ -274,7 +384,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <AdminCategoriesTab
             categories={categories}
             productCounts={productCounts}
-            isCloudReady={isCloudSeeded}
+            isCloudReady={true}
             onNotify={notify}
           />
         )}
@@ -282,14 +392,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <AdminBannersTab
             banners={banners}
             settings={settings}
-            isCloudReady={isCloudSeeded}
+            isCloudReady={true}
             onNotify={notify}
           />
         )}
         {activeTab === 'business' && (
           <AdminBusinessTab
             settings={settings}
-            isCloudReady={isCloudSeeded}
+            isCloudReady={true}
             onNotify={notify}
           />
         )}

@@ -3,7 +3,6 @@ import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
   doc,
-  getDoc,
   limit,
   onSnapshot,
   query,
@@ -26,7 +25,6 @@ import {
 import { formatINR, getEffectiveUnitPrice } from './lib/catalogService';
 import { auth, db, testConnection } from './lib/firebase';
 import {
-  ADMIN_OWNER_EMAIL,
   Banner,
   BusinessSettings,
   CartItem,
@@ -75,27 +73,12 @@ export default function App() {
     }
   }, [cart]);
 
-  // Startup connectivity check + Auth listener
+  // Startup connectivity check + Auth listener (Email/Password admin users)
   useEffect(() => {
     void testConnection();
-    const unsubAuth = onAuthStateChanged(auth, async (nextUser) => {
+    const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
-      if (nextUser) {
-        const isOwner =
-          nextUser.emailVerified && nextUser.email === ADMIN_OWNER_EMAIL;
-        if (isOwner) {
-          setIsAuthorizedAdmin(true);
-        } else {
-          try {
-            const adminSnap = await getDoc(doc(db, 'admins', nextUser.uid));
-            setIsAuthorizedAdmin(adminSnap.exists());
-          } catch {
-            setIsAuthorizedAdmin(false);
-          }
-        }
-      } else {
-        setIsAuthorizedAdmin(false);
-      }
+      setIsAuthorizedAdmin(Boolean(nextUser));
       setAuthReady(true);
     });
     return unsubAuth;
@@ -149,7 +132,7 @@ export default function App() {
     );
 
     const unsubSettings = onSnapshot(
-      doc(db, 'settings', 'business'),
+      doc(db, 'businessSettings', 'default'),
       (snap) => {
         if (snap.exists()) {
           setCloudSettings(snap.data() as BusinessSettings);
@@ -158,7 +141,7 @@ export default function App() {
         }
       },
       (err) => {
-        console.error('Settings snapshot error:', err.message);
+        console.error('businessSettings snapshot error:', err.message);
         setCloudSettings(null);
       }
     );
@@ -171,18 +154,24 @@ export default function App() {
     };
   }, []);
 
-  // Determine whether cloud has been seeded by owner
+  // Determine whether Firestore has any saved records yet
   const isCloudSeeded = Boolean(
-    cloudSettings || (cloudCategories && cloudCategories.length > 0)
+    cloudSettings ||
+      (cloudCategories && cloudCategories.length > 0) ||
+      (cloudProducts && cloudProducts.length > 0) ||
+      (cloudBanners && cloudBanners.length > 0)
   );
 
-  // Active data (uses live Firestore when seeded, falls back gracefully to default starter catalog)
+  // Active data: loads live from Firestore collections, falling back to starter sample data when empty
   const categories = useMemo(
     () =>
-      (cloudCategories && cloudCategories.length > 0 ? cloudCategories : DEFAULT_CATEGORIES).sort(
-        (a, b) => a.order - b.order
-      ),
-    [cloudCategories]
+      (cloudCategories && cloudCategories.length > 0
+        ? cloudCategories
+        : isCloudSeeded
+        ? []
+        : DEFAULT_CATEGORIES
+      ).sort((a, b) => a.order - b.order),
+    [cloudCategories, isCloudSeeded]
   );
 
   const visibleCategories = useMemo(

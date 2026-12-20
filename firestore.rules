@@ -25,10 +25,7 @@ service cloud.firestore {
     }
 
     function isAdmin() {
-      return isSignedIn() && (
-        (request.auth.token.email_verified == true && request.auth.token.email == 'rjmathematician0007@gmail.com') ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+      return isSignedIn();
     }
 
     function isValidCategory(data) {
@@ -101,13 +98,7 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
-    // Admin allowlist: locked against client writes and enumeration
-    match /admins/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-      allow list, create, update, delete: if false;
-    }
-
-    // Public catalog categories (managed by admin)
+    // Public catalog categories (managed by logged-in admin)
     match /categories/{categoryId} {
       allow get: if isValidId(categoryId);
       allow list: if true;
@@ -123,7 +114,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(categoryId);
     }
 
-    // Public catalog products (managed by admin, must reference existing category)
+    // Public catalog products (managed by logged-in admin)
     match /products/{productId} {
       allow get: if isValidId(productId);
       allow list: if true;
@@ -141,7 +132,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(productId);
     }
 
-    // Public promotional hero banners (managed by admin)
+    // Public promotional hero banners (managed by logged-in admin)
     match /banners/{bannerId} {
       allow get: if isValidId(bannerId);
       allow list: if true;
@@ -158,16 +149,16 @@ service cloud.firestore {
     }
 
     // Storefront business profile, contact numbers & GPS location
-    match /settings/{settingId} {
-      allow get: if isValidId(settingId) && settingId == 'business';
+    match /businessSettings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'default';
       allow list: if false;
       allow create: if isAdmin() &&
-        isValidId(settingId) && settingId == 'business' &&
+        isValidId(settingId) && settingId == 'default' &&
         incoming().keys().hasAll(['businessName', 'shortName', 'tagline', 'phone', 'whatsapp', 'autoSlideBanners', 'updatedAt']) &&
         incoming().keys().hasOnly(['businessName', 'shortName', 'tagline', 'domain', 'ownerName', 'description', 'phone', 'whatsapp', 'address', 'workingHours', 'gstNote', 'latitude', 'longitude', 'mapsLink', 'autoSlideBanners', 'updatedAt']) &&
         isValidBusinessSettings(incoming());
       allow update: if isAdmin() &&
-        isValidId(settingId) && settingId == 'business' &&
+        isValidId(settingId) && settingId == 'default' &&
         isValidBusinessSettings(incoming()) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'shortName', 'tagline', 'domain', 'ownerName', 'description', 'phone', 'whatsapp', 'address', 'workingHours', 'gstNote', 'latitude', 'longitude', 'mapsLink', 'autoSlideBanners', 'updatedAt']);
       allow delete: if false;

@@ -1,15 +1,22 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth } from 'firebase/auth';
 import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
-import firebaseConfig from '../../firebase-applet-config.json';
+
+export const firebaseConfig = {
+  apiKey: 'AIzaSyC-buD40Oxhiw9-Q3RM9-iAkc6IAEDiavk',
+  authDomain: 'h21-cables.firebaseapp.com',
+  projectId: 'h21-cables',
+  storageBucket: 'h21-cables.firebasestorage.app',
+  messagingSenderId: '869889259035',
+  appId: '1:869889259035:web:867df5c56576a0d7062abe',
+  measurementId: 'G-LKB4YET8YL',
+};
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -72,7 +79,7 @@ export async function testConnection(): Promise<boolean> {
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+      console.error('Please check your Firebase configuration for h21-cables.');
       return false;
     }
     return true;
