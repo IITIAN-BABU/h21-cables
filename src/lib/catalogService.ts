@@ -1,6 +1,8 @@
 import {
+  collection,
   deleteDoc,
   doc,
+  getCountFromServer,
   getDoc,
   serverTimestamp,
   setDoc,
@@ -73,6 +75,34 @@ export function getWhatsAppDirectUrl(whatsapp: string, text?: string): string {
   return text ? `${base}?text=${encodeURIComponent(text)}` : base;
 }
 
+const CONTROL_CHARS_RE = /[\u0000-\u001F\u007F]/;
+
+export function getSafeHttpUrl(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed)) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+export function getSafeImageUrl(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed || CONTROL_CHARS_RE.test(trimmed)) return '';
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//') && !trimmed.includes('\\')) {
+    return trimmed;
+  }
+  if (/^data:image\/(webp|jpeg|jpg|png|gif|avif);base64,[A-Za-z0-9+/=]+$/i.test(trimmed)) {
+    return trimmed;
+  }
+  return getSafeHttpUrl(trimmed);
+}
+
 export function getDirectionsUrl(settings: BusinessSettings): string {
   if (
     typeof settings.latitude === 'number' &&
@@ -82,8 +112,9 @@ export function getDirectionsUrl(settings: BusinessSettings): string {
   ) {
     return `https://www.google.com/maps/dir/?api=1&destination=${settings.latitude},${settings.longitude}`;
   }
-  if (settings.mapsLink && settings.mapsLink.trim()) {
-    return settings.mapsLink.trim();
+  const safeMapsLink = getSafeHttpUrl(settings.mapsLink);
+  if (safeMapsLink) {
+    return safeMapsLink;
   }
   const q = encodeURIComponent(settings.address || settings.businessName);
   return `https://www.google.com/maps/search/?api=1&query=${q}`;
@@ -192,7 +223,7 @@ function buildProductPayload(prod: Omit<Product, 'id' | 'updatedAt'>) {
     price: clampedPrice,
     moq: clampedMoq,
     unit: ['pcs', 'box', 'carton'].includes(prod.unit) ? prod.unit : 'pcs',
-    imageUrl: clamp(prod.imageUrl, LIMITS.PRODUCT_IMAGE_MAX),
+    imageUrl: getSafeImageUrl(prod.imageUrl).slice(0, LIMITS.PRODUCT_IMAGE_MAX),
     specs: cleanSpecs,
     stockStatus: ['in_stock', 'low_stock', 'out_of_stock'].includes(prod.stockStatus)
       ? prod.stockStatus
@@ -214,39 +245,31 @@ function buildProductPayload(prod: Omit<Product, 'id' | 'updatedAt'>) {
 }
 
 export function getBannerDesktopImage(banner: Partial<Banner>): string {
-  return (
+  return getSafeImageUrl(
     banner.desktopImageUrl?.trim() ||
-    banner.desktopImage?.trim() ||
-    banner.mobileImageUrl?.trim() ||
-    banner.mobileImage?.trim() ||
-    ''
+      banner.desktopImage?.trim() ||
+      banner.mobileImageUrl?.trim() ||
+      banner.mobileImage?.trim() ||
+      ''
   );
 }
 
 export function getBannerMobileImage(banner: Partial<Banner>): string {
-  return (
+  return getSafeImageUrl(
     banner.mobileImageUrl?.trim() ||
-    banner.mobileImage?.trim() ||
-    banner.desktopImageUrl?.trim() ||
-    banner.desktopImage?.trim() ||
-    ''
+      banner.mobileImage?.trim() ||
+      banner.desktopImageUrl?.trim() ||
+      banner.desktopImage?.trim() ||
+      ''
   );
 }
 
 export function getSafeBannerLink(banner: Partial<Banner>): string {
   const raw = (banner.linkUrl ?? '').trim();
-  if (!raw) return '';
+  if (!raw || CONTROL_CHARS_RE.test(raw)) return '';
   if (raw.startsWith('#')) return raw;
-  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
-  try {
-    const parsed = new URL(raw);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-      return parsed.toString();
-    }
-  } catch {
-    return '';
-  }
-  return '';
+  if (raw.startsWith('/') && !raw.startsWith('//') && !raw.includes('\\')) return raw;
+  return getSafeHttpUrl(raw);
 }
 
 function buildBannerPayload(banner: Omit<Banner, 'id' | 'updatedAt'>) {
@@ -270,9 +293,9 @@ function buildBannerPayload(banner: Omit<Banner, 'id' | 'updatedAt'>) {
     );
   }
 
-  const desktop = desktopRaw;
-  const mobile = mobileRaw;
-  const linkUrl = clamp(banner.linkUrl, LIMITS.BANNER_LINK_MAX);
+  const desktop = getSafeImageUrl(desktopRaw);
+  const mobile = getSafeImageUrl(mobileRaw);
+  const linkUrl = getSafeBannerLink({ linkUrl: clamp(banner.linkUrl, LIMITS.BANNER_LINK_MAX) });
 
   const payload: Record<string, unknown> = {
     title: clamp(banner.title, LIMITS.BANNER_TITLE_MAX) || 'Banner',
@@ -322,7 +345,7 @@ function buildSettingsPayload(s: BusinessSettings) {
   if (workingHours) payload.workingHours = workingHours;
   const gstNote = clamp(s.gstNote, LIMITS.GST_NOTE_MAX);
   if (gstNote) payload.gstNote = gstNote;
-  const mapsLink = clamp(s.mapsLink, LIMITS.MAPS_LINK_MAX);
+  const mapsLink = getSafeHttpUrl(clamp(s.mapsLink, LIMITS.MAPS_LINK_MAX));
   if (mapsLink) payload.mapsLink = mapsLink;
 
   if (typeof s.latitude === 'number' && Number.isFinite(s.latitude) && s.latitude >= -90 && s.latitude <= 90) {
@@ -353,9 +376,41 @@ export async function removeCategory(id: string): Promise<void> {
   }
 }
 
-export async function saveProduct(prod: Product): Promise<void> {
+export const PRODUCT_LIMIT_MESSAGE = `Maximum limit of ${LIMITS.PRODUCT_COUNT_MAX} products reached. Delete an existing product to add a new one.`;
+
+export class ProductLimitError extends Error {
+  constructor() {
+    super(PRODUCT_LIMIT_MESSAGE);
+    this.name = 'ProductLimitError';
+  }
+}
+
+export async function getProductCount(): Promise<number> {
+  const snap = await getCountFromServer(collection(db, 'products'));
+  return snap.data().count;
+}
+
+export async function saveProduct(
+  prod: Product,
+  options?: { isNew?: boolean }
+): Promise<void> {
   const path = `products/${prod.id}`;
   try {
+    const prodRef = doc(db, 'products', prod.id);
+    const shouldCheckLimit =
+      options?.isNew === true
+        ? true
+        : options?.isNew === false
+        ? false
+        : !(await getDoc(prodRef)).exists();
+
+    if (shouldCheckLimit) {
+      const currentCount = await getProductCount();
+      if (currentCount >= LIMITS.PRODUCT_COUNT_MAX) {
+        throw new ProductLimitError();
+      }
+    }
+
     if (prod.categoryId) {
       const catRef = doc(db, 'categories', prod.categoryId);
       const catSnap = await getDoc(catRef);
@@ -366,8 +421,11 @@ export async function saveProduct(prod: Product): Promise<void> {
         }
       }
     }
-    await setDoc(doc(db, 'products', prod.id), buildProductPayload(prod));
+    await setDoc(prodRef, buildProductPayload(prod));
   } catch (error) {
+    if (error instanceof ProductLimitError) {
+      throw error;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }

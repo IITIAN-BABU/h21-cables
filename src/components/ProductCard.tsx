@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Cable, Check, Minus, Pencil, Plus, ShoppingBag, ZoomIn } from 'lucide-react';
-import { formatINR, getEffectiveUnitPrice } from '../lib/catalogService';
+import { formatINR, getEffectiveUnitPrice, getSafeImageUrl } from '../lib/catalogService';
 import { Product } from '../types/catalog';
 import { EditableQuantityInput } from './EditableQuantityInput';
 
@@ -71,6 +71,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const displayTitle = product.name?.trim() || '';
   const displaySku = product.sku?.trim() || '';
   const accessibleName = displayTitle || displaySku || 'Product';
+  const safeImageSrc = getSafeImageUrl(product.imageUrl);
   const specItems = (product.specs || []).map((s) => s.trim()).filter(Boolean);
   const metaLine = [categoryName?.trim() || '', ...specItems].filter(Boolean).join(' · ');
 
@@ -126,9 +127,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           className="block w-full h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-900"
           aria-label={`View details and zoom ${accessibleName}`}
         >
-          {!imgError && product.imageUrl ? (
+          {!imgError && safeImageSrc ? (
             <img
-              src={product.imageUrl}
+              src={safeImageSrc}
               alt={accessibleName}
               referrerPolicy="no-referrer"
               onError={() => setImgError(true)}

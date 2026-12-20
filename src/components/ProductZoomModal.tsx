@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Cable, Minus, Pencil, Plus, ShoppingBag, X } from 'lucide-react';
-import { formatINR, getEffectiveUnitPrice } from '../lib/catalogService';
+import { formatINR, getEffectiveUnitPrice, getSafeImageUrl } from '../lib/catalogService';
 import { Product } from '../types/catalog';
 import { EditableQuantityInput } from './EditableQuantityInput';
 
@@ -46,6 +46,7 @@ export const ProductZoomModal: React.FC<ProductZoomModalProps> = ({
   const displayTitle = product.name?.trim() || '';
   const displaySku = product.sku?.trim() || '';
   const accessibleName = displayTitle || displaySku || 'Product';
+  const safeImageSrc = getSafeImageUrl(product.imageUrl);
   const specItems = (product.specs || []).map((s) => s.trim()).filter(Boolean);
   const hasMetaSpecs = Boolean(product.length?.trim() || product.warranty?.trim() || specItems.length > 0);
   const validTiers = (product.bulkTiers || []).filter((t) => t.price > 0);
@@ -64,9 +65,9 @@ export const ProductZoomModal: React.FC<ProductZoomModalProps> = ({
       >
         {/* Left: Zoomed Studio Image */}
         <div className="relative bg-slate-100 aspect-[4/3] lg:aspect-auto lg:h-full flex items-center justify-center">
-          {!imgError && product.imageUrl ? (
+          {!imgError && safeImageSrc ? (
             <img
-              src={product.imageUrl}
+              src={safeImageSrc}
               alt={accessibleName}
               referrerPolicy="no-referrer"
               onError={() => setImgError(true)}

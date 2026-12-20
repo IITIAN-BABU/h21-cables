@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Crosshair, ExternalLink, MapPin, Save } from 'lucide-react';
-import { getDirectionsUrl, saveBusinessSettings } from '../../lib/catalogService';
+import {
+  getDirectionsUrl,
+  getSafeHttpUrl,
+  saveBusinessSettings,
+} from '../../lib/catalogService';
 import { BusinessSettings, LIMITS } from '../../types/catalog';
 
 interface AdminBusinessTabProps {
@@ -71,6 +75,11 @@ export const AdminBusinessTab: React.FC<AdminBusinessTabProps> = ({
     e.preventDefault();
     if (!form.businessName.trim() || !form.phone.trim() || !form.whatsapp.trim()) {
       onNotify('Business Name, Phone, and WhatsApp numbers are required.', 'error');
+      return;
+    }
+    const rawMapsLink = (form.mapsLink || '').trim();
+    if (rawMapsLink && !getSafeHttpUrl(rawMapsLink)) {
+      onNotify('Google Maps link must start with https:// or http://.', 'error');
       return;
     }
     setSaving(true);

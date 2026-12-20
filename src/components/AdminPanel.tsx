@@ -159,6 +159,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleSeedCloud = async () => {
+    if (!user || !isAuthorizedAdmin) return;
     setSeeding(true);
     try {
       await seedStarterCatalogToCloud();
@@ -425,7 +426,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <AdminProductsTab
             products={products}
             categories={categories}
-            isCloudReady={true}
+            isCloudReady={Boolean(user && isAuthorizedAdmin)}
             onNotify={notify}
           />
         )}
@@ -433,7 +434,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <AdminCategoriesTab
             categories={categories}
             productCounts={productCounts}
-            isCloudReady={true}
+            isCloudReady={Boolean(user && isAuthorizedAdmin)}
             onNotify={notify}
           />
         )}
@@ -441,14 +442,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <AdminBannersTab
             banners={banners}
             settings={settings}
-            isCloudReady={true}
+            isCloudReady={Boolean(user && isAuthorizedAdmin)}
             onNotify={notify}
           />
         )}
         {activeTab === 'business' && (
           <AdminBusinessTab
             settings={settings}
-            isCloudReady={true}
+            isCloudReady={Boolean(user && isAuthorizedAdmin)}
             onNotify={notify}
           />
         )}

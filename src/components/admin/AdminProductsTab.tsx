@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import {
   formatINR,
+  PRODUCT_LIMIT_MESSAGE,
+  ProductLimitError,
   removeProduct,
   sanitizeId,
   saveProduct,
@@ -65,7 +67,10 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     format: string;
   } | null>(null);
 
+  const savingRef = useRef(false);
   const isCompressing = imagePhase === 'compressing';
+  const productCount = products.length;
+  const isAtLimit = productCount >= LIMITS.PRODUCT_COUNT_MAX;
 
   const resetImageState = () => {
     setImagePhase('idle');
@@ -89,6 +94,10 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     });
 
   const openNew = () => {
+    if (isAtLimit) {
+      onNotify(PRODUCT_LIMIT_MESSAGE, 'error');
+      return;
+    }
     const prod: Product = {
       id: '',
       name: '',
@@ -127,33 +136,54 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   };
 
   const handleDuplicate = async (prod: Product) => {
+    if (savingRef.current) return;
+    if (isAtLimit) {
+      onNotify(PRODUCT_LIMIT_MESSAGE, 'error');
+      return;
+    }
+    savingRef.current = true;
     setSaving(true);
     try {
       const seed = prod.sku || prod.name || Date.now().toString(36);
       const newId = sanitizeId('prod', `${seed}-copy-${Date.now().toString(36)}`);
-      await saveProduct({
-        ...prod,
-        id: newId,
-        name: prod.name ? `${prod.name} (Copy)`.slice(0, LIMITS.PRODUCT_NAME_MAX) : '',
-        sku: prod.sku ? `${prod.sku}-C`.slice(0, LIMITS.PRODUCT_SKU_MAX) : '',
-        order: products.length + 1,
-      });
+      await saveProduct(
+        {
+          ...prod,
+          id: newId,
+          name: prod.name ? `${prod.name} (Copy)`.slice(0, LIMITS.PRODUCT_NAME_MAX) : '',
+          sku: prod.sku ? `${prod.sku}-C`.slice(0, LIMITS.PRODUCT_SKU_MAX) : '',
+          order: products.length + 1,
+        },
+        { isNew: true }
+      );
       onNotify(`Duplicated ${prod.sku || prod.name || 'product'}.`);
-    } catch {
-      onNotify('Failed to duplicate product.', 'error');
+    } catch (err) {
+      if (err instanceof ProductLimitError) {
+        onNotify(err.message, 'error');
+      } else {
+        onNotify('Failed to duplicate product.', 'error');
+      }
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
 
   const handleDelete = async (prod: Product) => {
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
       await removeProduct(prod.id);
+      if (editing?.id === prod.id) {
+        resetImageState();
+        setEditing(null);
+      }
       onNotify(`Deleted ${prod.sku || prod.name || 'product'}.`);
     } catch {
       onNotify('Failed to delete product.', 'error');
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -217,7 +247,13 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editing || isCompressing) return;
+    if (!editing || isCompressing || savingRef.current) return;
+
+    const isNew = !editing.id;
+    if (isNew && isAtLimit) {
+      onNotify(PRODUCT_LIMIT_MESSAGE, 'error');
+      return;
+    }
 
     const parsedSpecs = specsText
       .split(',')
@@ -228,28 +264,37 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     const parsedPrice = priceText.trim() === '' ? 0 : Math.max(0, Number(priceText) || 0);
     const parsedMoq = moqText.trim() === '' ? 1 : Math.max(1, Math.round(Number(moqText) || 1));
 
+    savingRef.current = true;
     setSaving(true);
     try {
       const seed = editing.sku.trim() || editing.name.trim() || Date.now().toString(36);
       const id = editing.id || sanitizeId('prod', `${seed}-${Date.now().toString(36)}`);
-      await saveProduct({
-        ...editing,
-        id,
-        name: editing.name.trim(),
-        sku: editing.sku.trim(),
-        price: parsedPrice,
-        moq: parsedMoq,
-        specs: parsedSpecs,
-      });
-      onNotify(editing.id ? 'Product updated in Firestore.' : 'New product saved to Firestore.');
+      await saveProduct(
+        {
+          ...editing,
+          id,
+          name: editing.name.trim(),
+          sku: editing.sku.trim(),
+          price: parsedPrice,
+          moq: parsedMoq,
+          specs: parsedSpecs,
+        },
+        { isNew }
+      );
+      onNotify(isNew ? 'New product saved to Firestore.' : 'Product updated in Firestore.');
       resetImageState();
       setEditing(null);
-    } catch {
-      onNotify(
-        'Failed to save product. Verify updated firestore.rules are published in h21-cables Console.',
-        'error'
-      );
+    } catch (err) {
+      if (err instanceof ProductLimitError) {
+        onNotify(err.message, 'error');
+      } else {
+        onNotify(
+          'Failed to save product. Verify updated firestore.rules are published in h21-cables Console.',
+          'error'
+        );
+      }
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   };
@@ -269,16 +314,47 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             className="w-full h-10 pl-9 pr-3 rounded-lg border border-slate-300 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
           />
         </div>
-        <button
-          type="button"
-          onClick={openNew}
-          disabled={!isCloudReady}
-          className="inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-blue-900 disabled:bg-slate-300 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Add Product
-        </button>
+        <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+          <span
+            className={`inline-flex items-center px-2.5 h-10 rounded-lg border font-mono text-xs font-bold tabular-nums whitespace-nowrap ${
+              isAtLimit
+                ? 'bg-amber-50 text-amber-900 border-amber-300'
+                : 'bg-slate-100 text-slate-700 border-slate-200'
+            }`}
+          >
+            {productCount} / {LIMITS.PRODUCT_COUNT_MAX} products
+          </span>
+          {!isAtLimit ? (
+            <button
+              type="button"
+              onClick={openNew}
+              disabled={!isCloudReady}
+              className="inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-blue-900 disabled:bg-slate-300 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="w-4 h-4" />
+              Add Product
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled
+              className="inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-lg bg-slate-200 text-slate-500 text-xs font-bold cursor-not-allowed whitespace-nowrap shrink-0"
+            >
+              Limit reached
+            </button>
+          )}
+        </div>
       </div>
+
+      {isAtLimit && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-900 flex items-start gap-2.5"
+        >
+          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <span>{PRODUCT_LIMIT_MESSAGE}</span>
+        </div>
+      )}
 
       {/* Product Editor */}
       {editing && (
@@ -768,10 +844,10 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               </button>
               <button
                 type="button"
-                disabled={!isCloudReady || saving}
+                disabled={!isCloudReady || saving || isAtLimit}
                 onClick={() => handleDuplicate(prod)}
-                className="w-9 h-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 flex items-center justify-center"
-                title="Duplicate"
+                className="w-9 h-9 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center"
+                title={isAtLimit ? PRODUCT_LIMIT_MESSAGE : 'Duplicate'}
               >
                 <Copy className="w-4 h-4" />
               </button>

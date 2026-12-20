@@ -4,6 +4,7 @@ import {
   buildWhatsAppOrderMessage,
   formatINR,
   getEffectiveUnitPrice,
+  getSafeImageUrl,
   getWhatsAppDirectUrl,
 } from '../lib/catalogService';
 import { BusinessSettings, BuyerDetails, CartItem } from '../types/catalog';
@@ -179,11 +180,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   const displayTitle = product.name?.trim() || '';
                   const displaySku = product.sku?.trim() || '';
                   const accessibleName = displayTitle || displaySku || 'Product Item';
+                  const safeImageSrc = getSafeImageUrl(product.imageUrl);
                   return (
                     <li key={product.id} className="p-3.5 flex gap-3">
-                      {product.imageUrl ? (
+                      {safeImageSrc ? (
                         <img
-                          src={product.imageUrl}
+                          src={safeImageSrc}
                           alt={accessibleName}
                           referrerPolicy="no-referrer"
                           className="w-16 h-16 rounded-lg object-cover bg-slate-100 shrink-0 border border-slate-200/70"
