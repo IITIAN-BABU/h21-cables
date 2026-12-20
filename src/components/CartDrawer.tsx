@@ -167,16 +167,24 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
               <ul className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden bg-white">
                 {items.map(({ product, quantity }) => {
+                  const safeMoq =
+                    Number.isFinite(product.moq) && product.moq >= 1
+                      ? Math.round(product.moq)
+                      : 1;
                   const unitRate = getEffectiveUnitPrice(product, quantity);
-                  const subtotal = unitRate * quantity;
-                  const discounted = unitRate < product.price;
-                  const step = product.moq >= 25 ? 5 : 1;
+                  const hasPrice = Number.isFinite(unitRate) && unitRate > 0;
+                  const subtotal = hasPrice ? unitRate * quantity : 0;
+                  const discounted = hasPrice && product.price > 0 && unitRate < product.price;
+                  const step = safeMoq >= 25 ? 5 : 1;
+                  const displayTitle = product.name?.trim() || '';
+                  const displaySku = product.sku?.trim() || '';
+                  const accessibleName = displayTitle || displaySku || 'Product Item';
                   return (
                     <li key={product.id} className="p-3.5 flex gap-3">
                       {product.imageUrl ? (
                         <img
                           src={product.imageUrl}
-                          alt={product.name}
+                          alt={accessibleName}
                           referrerPolicy="no-referrer"
                           className="w-16 h-16 rounded-lg object-cover bg-slate-100 shrink-0 border border-slate-200/70"
                         />
@@ -188,18 +196,20 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <p className="text-[11px] font-mono font-semibold text-slate-500">
-                              {product.sku}
-                            </p>
+                            {displaySku && (
+                              <p className="text-[11px] font-mono font-semibold text-slate-500">
+                                {displaySku}
+                              </p>
+                            )}
                             <h4 className="text-sm font-bold text-slate-900 truncate">
-                              {product.name}
+                              {displayTitle || displaySku || 'Product Item'}
                             </h4>
                           </div>
                           <button
                             type="button"
                             onClick={() => onRemoveItem(product.id)}
                             className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 transition-colors shrink-0"
-                            aria-label={`Remove ${product.name}`}
+                            aria-label={`Remove ${accessibleName}`}
                           >
                             <span>Remove</span>
                             <X className="w-3.5 h-3.5" />
@@ -207,9 +217,15 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         </div>
 
                         <div className="mt-1 flex items-center gap-2 text-xs text-slate-600 tabular-nums">
-                          <span className="font-mono font-semibold text-slate-800">
-                            {formatINR(unitRate)}/{product.unit.replace(/s$/, '')}
-                          </span>
+                          {hasPrice ? (
+                            <span className="font-mono font-semibold text-slate-800">
+                              {formatINR(unitRate)}/{product.unit.replace(/s$/, '')}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-medium text-slate-400">
+                              Rate on inquiry
+                            </span>
+                          )}
                           {discounted && (
                             <span className="text-[11px] font-semibold text-emerald-700">
                               Bulk rate applied
@@ -225,10 +241,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           >
                             <button
                               type="button"
-                              disabled={quantity <= product.moq}
+                              disabled={quantity <= safeMoq}
                               onClick={() => {
                                 setItemHint(product.id, null);
-                                onUpdateQty(product.id, Math.max(product.moq, quantity - step));
+                                onUpdateQty(product.id, Math.max(safeMoq, quantity - step));
                               }}
                               className="w-8 h-full flex items-center justify-center text-slate-600 hover:text-slate-900 disabled:text-slate-300"
                               aria-label="Decrease quantity"
@@ -245,11 +261,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                                 },
                               }}
                               value={quantity}
-                              moq={product.moq}
+                              moq={safeMoq}
                               unit={product.unit}
                               onCommit={(nextQty) => onUpdateQty(product.id, nextQty)}
                               onInvalidHint={(msg) => setItemHint(product.id, msg)}
-                              ariaLabel={`Quantity for ${product.name}`}
+                              ariaLabel={`Quantity for ${accessibleName}`}
                               className="w-12 text-center font-mono text-xs font-bold text-slate-900 tabular-nums focus:outline-none bg-transparent"
                             />
                             <button
@@ -265,30 +281,36 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             </button>
                           </div>
 
-                          <span className="font-mono text-sm font-extrabold text-slate-900 tabular-nums">
-                            {formatINR(subtotal)}
-                          </span>
-                        </div>
-                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const input = itemInputRefs.current[product.id];
-                              input?.focus();
-                              input?.select();
-                            }}
-                            title="Tap to edit quantity"
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200/80 text-[10px] font-bold text-amber-800 hover:bg-amber-100 tabular-nums transition-colors"
-                          >
-                            <span>Min. {product.moq} {product.unit}</span>
-                            <Pencil className="w-2.5 h-2.5 opacity-75" />
-                          </button>
-                          {itemHints[product.id] && (
-                            <span className="text-[11px] font-semibold text-amber-800 tabular-nums">
-                              {itemHints[product.id]}
+                          {hasPrice && (
+                            <span className="font-mono text-sm font-extrabold text-slate-900 tabular-nums">
+                              {formatINR(subtotal)}
                             </span>
                           )}
                         </div>
+                        {(safeMoq > 1 || itemHints[product.id]) && (
+                          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                            {safeMoq > 1 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const input = itemInputRefs.current[product.id];
+                                  input?.focus();
+                                  input?.select();
+                                }}
+                                title="Tap to edit quantity"
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200/80 text-[10px] font-bold text-amber-800 hover:bg-amber-100 tabular-nums transition-colors"
+                              >
+                                <span>Min. {safeMoq} {product.unit}</span>
+                                <Pencil className="w-2.5 h-2.5 opacity-75" />
+                              </button>
+                            )}
+                            {itemHints[product.id] && (
+                              <span className="text-[11px] font-semibold text-amber-800 tabular-nums">
+                                {itemHints[product.id]}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </li>
                   );
@@ -360,12 +382,19 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
         {/* Sticky Footer Summary & WhatsApp Checkout */}
         {items.length > 0 && (
           <div className="p-5 pb-safe border-t border-slate-200 bg-slate-50 space-y-3 shrink-0">
-            <div className="flex items-baseline justify-between">
-              <span className="text-sm font-semibold text-slate-700">Estimated Grand Total</span>
-              <span className="text-2xl font-extrabold font-mono text-slate-900 tabular-nums">
-                {formatINR(grandTotal)}
-              </span>
-            </div>
+            {grandTotal > 0 ? (
+              <div className="flex items-baseline justify-between">
+                <span className="text-sm font-semibold text-slate-700">Estimated Grand Total</span>
+                <span className="text-2xl font-extrabold font-mono text-slate-900 tabular-nums">
+                  {formatINR(grandTotal)}
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-baseline justify-between">
+                <span className="text-sm font-semibold text-slate-700">Pricing</span>
+                <span className="text-sm font-bold text-slate-600">Quote on WhatsApp</span>
+              </div>
+            )}
             {settings.gstNote && (
               <p className="text-[11px] text-slate-500 leading-snug">{settings.gstNote}</p>
             )}

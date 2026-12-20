@@ -38,9 +38,9 @@ service cloud.firestore {
     }
 
     function isValidProduct(data) {
-      return data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
-        data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 40 && data.sku.matches('^[A-Za-z0-9_\\-\\/]+$') &&
-        data.categoryId is string && isValidId(data.categoryId) &&
+      return data.name is string && data.name.size() <= 120 &&
+        data.sku is string && (data.sku.size() == 0 || (data.sku.size() <= 40 && data.sku.matches('^[A-Za-z0-9_\\-\\/]+$'))) &&
+        data.categoryId is string && (data.categoryId.size() == 0 || isValidId(data.categoryId)) &&
         data.price is number && data.price >= 0 && data.price <= 1000000 &&
         data.moq is number && data.moq >= 1 && data.moq <= 100000 &&
         data.unit in ['pcs', 'box', 'carton'] &&
@@ -129,12 +129,12 @@ service cloud.firestore {
         incoming().keys().hasAll(['name', 'sku', 'categoryId', 'price', 'moq', 'unit', 'imageUrl', 'specs', 'stockStatus', 'bulkTiers', 'featured', 'order', 'updatedAt']) &&
         incoming().keys().hasOnly(['name', 'sku', 'categoryId', 'price', 'moq', 'unit', 'imageUrl', 'length', 'warranty', 'description', 'specs', 'stockStatus', 'bulkTiers', 'featured', 'order', 'updatedAt']) &&
         isValidProduct(incoming()) &&
-        exists(/databases/$(database)/documents/categories/$(incoming().categoryId));
+        (incoming().categoryId.size() == 0 || exists(/databases/$(database)/documents/categories/$(incoming().categoryId)));
       allow update: if isAdmin() &&
         isValidId(productId) &&
         isValidProduct(incoming()) &&
         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sku', 'categoryId', 'price', 'moq', 'unit', 'imageUrl', 'length', 'warranty', 'description', 'specs', 'stockStatus', 'bulkTiers', 'featured', 'order', 'updatedAt']) &&
-        exists(/databases/$(database)/documents/categories/$(incoming().categoryId));
+        (incoming().categoryId.size() == 0 || exists(/databases/$(database)/documents/categories/$(incoming().categoryId)));
       allow delete: if isAdmin() && isValidId(productId);
     }
 

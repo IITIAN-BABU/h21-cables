@@ -51,6 +51,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Product | null>(null);
   const [specsText, setSpecsText] = useState('');
+  const [priceText, setPriceText] = useState('');
+  const [moqText, setMoqText] = useState('');
   const [saving, setSaving] = useState(false);
   const [imagePhase, setImagePhase] = useState<'idle' | 'compressing' | 'ready' | 'error'>('idle');
   const [imageError, setImageError] = useState<string | null>(null);
@@ -80,8 +82,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       const q = search.trim().toLowerCase();
       if (!q) return true;
       return (
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q) ||
         (catMap[p.categoryId] || '').toLowerCase().includes(q)
       );
     });
@@ -90,16 +92,16 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     const prod: Product = {
       id: '',
       name: '',
-      sku: 'H21-',
-      categoryId: sortedCategories[0]?.id || '',
-      price: 40,
-      moq: 20,
+      sku: '',
+      categoryId: '',
+      price: 0,
+      moq: 1,
       unit: 'pcs',
       imageUrl: '',
-      length: '1 Meter',
-      warranty: '6 Months',
+      length: '',
+      warranty: '',
       description: '',
-      specs: ['Fast Charge', 'Data Sync', '1 Meter'],
+      specs: [],
       stockStatus: 'in_stock',
       bulkTiers: [],
       featured: false,
@@ -107,7 +109,9 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     };
     resetImageState();
     setEditing(prod);
-    setSpecsText(prod.specs.join(', '));
+    setSpecsText('');
+    setPriceText('');
+    setMoqText('');
   };
 
   const openEdit = (prod: Product) => {
@@ -118,20 +122,23 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       specs: [...(prod.specs || [])],
     });
     setSpecsText((prod.specs || []).join(', '));
+    setPriceText(prod.price > 0 ? String(prod.price) : '');
+    setMoqText(prod.moq >= 1 ? String(prod.moq) : '');
   };
 
   const handleDuplicate = async (prod: Product) => {
     setSaving(true);
     try {
-      const newId = sanitizeId('prod', `${prod.sku}-copy-${Date.now().toString(36)}`);
+      const seed = prod.sku || prod.name || Date.now().toString(36);
+      const newId = sanitizeId('prod', `${seed}-copy-${Date.now().toString(36)}`);
       await saveProduct({
         ...prod,
         id: newId,
-        name: `${prod.name} (Copy)`.slice(0, LIMITS.PRODUCT_NAME_MAX),
-        sku: `${prod.sku}-C`.slice(0, LIMITS.PRODUCT_SKU_MAX),
+        name: prod.name ? `${prod.name} (Copy)`.slice(0, LIMITS.PRODUCT_NAME_MAX) : '',
+        sku: prod.sku ? `${prod.sku}-C`.slice(0, LIMITS.PRODUCT_SKU_MAX) : '',
         order: products.length + 1,
       });
-      onNotify(`Duplicated ${prod.sku}.`);
+      onNotify(`Duplicated ${prod.sku || prod.name || 'product'}.`);
     } catch {
       onNotify('Failed to duplicate product.', 'error');
     } finally {
@@ -143,7 +150,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
     setSaving(true);
     try {
       await removeProduct(prod.id);
-      onNotify(`Deleted ${prod.sku}.`);
+      onNotify(`Deleted ${prod.sku || prod.name || 'product'}.`);
     } catch {
       onNotify('Failed to delete product.', 'error');
     } finally {
@@ -184,10 +191,12 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
   const addTier = () => {
     if (!editing || editing.bulkTiers.length >= LIMITS.PRODUCT_BULK_TIERS_MAX) return;
-    const lastQty = editing.bulkTiers[editing.bulkTiers.length - 1]?.minQty || editing.moq;
+    const baseMoq = moqText.trim() === '' ? 1 : Math.max(1, Math.round(Number(moqText) || 1));
+    const basePrice = priceText.trim() === '' ? 0 : Math.max(0, Number(priceText) || 0);
+    const lastQty = editing.bulkTiers[editing.bulkTiers.length - 1]?.minQty || baseMoq;
     const nextTier: BulkTier = {
       minQty: lastQty + 50,
-      price: Math.max(1, editing.price - 5),
+      price: basePrice > 5 ? basePrice - 5 : basePrice,
     };
     setEditing({ ...editing, bulkTiers: [...editing.bulkTiers, nextTier] });
   };
@@ -209,10 +218,6 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing || isCompressing) return;
-    if (!editing.name.trim() || !editing.sku.trim() || !editing.categoryId) {
-      onNotify('Name, Model SKU, and Category are required.', 'error');
-      return;
-    }
 
     const parsedSpecs = specsText
       .split(',')
@@ -220,12 +225,20 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       .filter(Boolean)
       .slice(0, LIMITS.PRODUCT_SPECS_MAX);
 
+    const parsedPrice = priceText.trim() === '' ? 0 : Math.max(0, Number(priceText) || 0);
+    const parsedMoq = moqText.trim() === '' ? 1 : Math.max(1, Math.round(Number(moqText) || 1));
+
     setSaving(true);
     try {
-      const id = editing.id || sanitizeId('prod', editing.sku);
+      const seed = editing.sku.trim() || editing.name.trim() || Date.now().toString(36);
+      const id = editing.id || sanitizeId('prod', `${seed}-${Date.now().toString(36)}`);
       await saveProduct({
         ...editing,
         id,
+        name: editing.name.trim(),
+        sku: editing.sku.trim(),
+        price: parsedPrice,
+        moq: parsedMoq,
         specs: parsedSpecs,
       });
       onNotify(editing.id ? 'Product updated in Firestore.' : 'New product saved to Firestore.');
@@ -233,7 +246,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       setEditing(null);
     } catch {
       onNotify(
-        'Failed to save product. Verify fields and ensure updated firestore.rules are published in h21-cables Console.',
+        'Failed to save product. Verify updated firestore.rules are published in h21-cables Console.',
         'error'
       );
     } finally {
@@ -259,7 +272,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         <button
           type="button"
           onClick={openNew}
-          disabled={!isCloudReady || sortedCategories.length === 0}
+          disabled={!isCloudReady}
           className="inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-blue-900 disabled:bg-slate-300 transition-colors whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
@@ -271,11 +284,14 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       {editing && (
         <form
           onSubmit={handleSave}
+          noValidate
           className="bg-slate-50 border border-slate-300 rounded-xl p-4 sm:p-5 space-y-5"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-bold text-slate-900">
-              {editing.id ? `Edit Product (${editing.sku})` : 'Add New Wholesale Product'}
+              {editing.id
+                ? `Edit Product${editing.sku ? ` (${editing.sku})` : ''}`
+                : 'Add New Wholesale Product'}
             </h3>
             <button
               type="button"
@@ -292,39 +308,37 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Product Name *</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Product Name</label>
               <input
                 type="text"
-                required
                 maxLength={LIMITS.PRODUCT_NAME_MAX}
                 value={editing.name}
                 onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                placeholder="e.g. H21-TC65 65W Type-C Data Cable"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                placeholder="Optional product name"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Model / SKU *</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Model / SKU</label>
               <input
                 type="text"
-                required
                 maxLength={LIMITS.PRODUCT_SKU_MAX}
                 value={editing.sku}
                 onChange={(e) => setEditing({ ...editing, sku: e.target.value.toUpperCase() })}
-                placeholder="H21-TC65"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900"
+                placeholder="Optional model / SKU"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900 placeholder:text-slate-400 placeholder:font-sans"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Category *</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Category</label>
               <select
-                required
                 value={editing.categoryId}
                 onChange={(e) => setEditing({ ...editing, categoryId: e.target.value })}
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
               >
+                <option value="">None (Optional)</option>
                 {sortedCategories.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name}
@@ -334,28 +348,28 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Wholesale Price (₹) *</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Wholesale Price (₹)</label>
               <input
                 type="number"
-                required
                 min={0}
                 step="0.5"
-                value={editing.price}
-                onChange={(e) => setEditing({ ...editing, price: Number(e.target.value) })}
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900"
+                value={priceText}
+                onChange={(e) => setPriceText(e.target.value)}
+                placeholder="Optional rate in ₹"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900 placeholder:text-slate-400 placeholder:font-sans"
               />
             </div>
 
             <div className="grid grid-cols-2 gap-2">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">MOQ *</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">MOQ</label>
                 <input
                   type="number"
-                  required
                   min={1}
-                  value={editing.moq}
-                  onChange={(e) => setEditing({ ...editing, moq: Number(e.target.value) })}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900"
+                  value={moqText}
+                  onChange={(e) => setMoqText(e.target.value)}
+                  placeholder="Optional (defaults to 1)"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900 placeholder:text-slate-400 placeholder:font-sans"
                 />
               </div>
               <div>
@@ -379,8 +393,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 maxLength={LIMITS.PRODUCT_LENGTH_MAX}
                 value={editing.length || ''}
                 onChange={(e) => setEditing({ ...editing, length: e.target.value })}
-                placeholder="1 Meter"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                placeholder="Optional (e.g. 1 Meter)"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400"
               />
             </div>
 
@@ -391,8 +405,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 maxLength={LIMITS.PRODUCT_WARRANTY_MAX}
                 value={editing.warranty || ''}
                 onChange={(e) => setEditing({ ...editing, warranty: e.target.value })}
-                placeholder="6 Months"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                placeholder="Optional (e.g. 6 Months)"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400"
               />
             </div>
 
@@ -563,8 +577,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 type="text"
                 value={specsText}
                 onChange={(e) => setSpecsText(e.target.value)}
-                placeholder="65W PD, Fast Charge + Data Sync, 1 Meter, 6 Months Warranty"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                placeholder="Optional, e.g. 65W PD, Fast Charge, Braided"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400"
               />
             </div>
 
@@ -575,8 +589,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 maxLength={LIMITS.PRODUCT_DESC_MAX}
                 value={editing.description || ''}
                 onChange={(e) => setEditing({ ...editing, description: e.target.value })}
-                placeholder="Technical details, copper core specs, packaging options..."
-                className="w-full p-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900"
+                placeholder="Optional details, packaging info, or notes..."
+                className="w-full p-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 placeholder:text-slate-400"
               />
             </div>
           </div>
@@ -666,7 +680,14 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
 
       {/* Products Table / Cards */}
       <div className="border border-slate-200 rounded-xl overflow-hidden bg-white divide-y divide-slate-100">
-        {filtered.map((prod) => (
+        {filtered.map((prod) => {
+          const displaySku = prod.sku?.trim() || '';
+          const displayName = prod.name?.trim() || '';
+          const displayCat = catMap[prod.categoryId] || '';
+          const hasPrice = Number.isFinite(prod.price) && prod.price > 0;
+          const safeMoq = Number.isFinite(prod.moq) && prod.moq >= 1 ? Math.round(prod.moq) : 1;
+          const altLabel = displayName || displaySku || 'Product';
+          return (
           <div
             key={prod.id}
             className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
@@ -675,7 +696,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               {prod.imageUrl ? (
                 <img
                   src={prod.imageUrl}
-                  alt={prod.name}
+                  alt={altLabel}
                   referrerPolicy="no-referrer"
                   className="w-14 h-14 rounded-lg object-cover bg-slate-100 shrink-0 border border-slate-200/70"
                 />
@@ -685,14 +706,41 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
                 </div>
               )}
               <div className="min-w-0">
-                <div className="flex items-center gap-2 text-xs">
-                  <span className="font-mono font-bold text-slate-600">{prod.sku}</span>
-                  <span className="text-slate-300">·</span>
-                  <span className="text-slate-500 truncate">{catMap[prod.categoryId] || 'Uncategorized'}</span>
-                </div>
-                <h3 className="text-sm font-bold text-slate-900 truncate">{prod.name}</h3>
-                <p className="text-xs text-slate-600 font-mono tabular-nums mt-0.5">
-                  {formatINR(prod.price)}/{prod.unit.replace(/s$/, '')} · MOQ: {prod.moq} {prod.unit} ·{' '}
+                {(displaySku || displayCat) && (
+                  <div className="flex items-center gap-2 text-xs">
+                    {displaySku && (
+                      <span className="font-mono font-bold text-slate-600">{displaySku}</span>
+                    )}
+                    {displaySku && displayCat && <span className="text-slate-300">·</span>}
+                    {displayCat && (
+                      <span className="text-slate-500 truncate">{displayCat}</span>
+                    )}
+                  </div>
+                )}
+                <h3
+                  className={`text-sm font-bold truncate ${
+                    displayName ? 'text-slate-900' : 'text-slate-400 italic font-medium'
+                  }`}
+                >
+                  {displayName || displaySku || 'Untitled product'}
+                </h3>
+                <p className="text-xs text-slate-600 font-mono tabular-nums mt-0.5 flex flex-wrap items-center gap-x-1.5">
+                  {hasPrice && (
+                    <>
+                      <span>
+                        {formatINR(prod.price)}/{prod.unit.replace(/s$/, '')}
+                      </span>
+                      <span className="text-slate-300">·</span>
+                    </>
+                  )}
+                  {safeMoq > 1 && (
+                    <>
+                      <span>
+                        MOQ: {safeMoq} {prod.unit}
+                      </span>
+                      <span className="text-slate-300">·</span>
+                    </>
+                  )}
                   <span
                     className={
                       prod.stockStatus === 'in_stock'
@@ -738,7 +786,8 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               </button>
             </div>
           </div>
-        ))}
+          );
+        })}
         {filtered.length === 0 && (
           <div className="p-8 text-center text-sm text-slate-500">
             No products matched your filter.

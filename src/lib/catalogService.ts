@@ -99,21 +99,36 @@ export function buildWhatsAppOrderMessage(
   lines.push(`--------------------------------`);
 
   let grandTotal = 0;
+  let hasPricedItem = false;
   items.forEach((item, idx) => {
     const unitRate = getEffectiveUnitPrice(item.product, item.quantity);
-    const subtotal = unitRate * item.quantity;
-    grandTotal += subtotal;
-    lines.push(
-      `${idx + 1}. *${item.product.name}*`,
-      `   Model: ${item.product.sku}`,
-      `   Qty: ${item.quantity} ${item.product.unit} × ${formatINR(unitRate)} = *${formatINR(subtotal)}*`
-    );
+    const title = item.product.name.trim() || item.product.sku.trim() || 'Product Item';
+    const sku = item.product.sku.trim();
+    const linesForItem: string[] = [`${idx + 1}. *${title}*`];
+    if (sku && sku !== title) {
+      linesForItem.push(`   Model: ${sku}`);
+    }
+    if (unitRate > 0) {
+      const subtotal = unitRate * item.quantity;
+      grandTotal += subtotal;
+      hasPricedItem = true;
+      linesForItem.push(
+        `   Qty: ${item.quantity} ${item.product.unit} × ${formatINR(unitRate)} = *${formatINR(subtotal)}*`
+      );
+    } else {
+      linesForItem.push(`   Qty: ${item.quantity} ${item.product.unit}`);
+    }
+    lines.push(...linesForItem);
   });
 
   lines.push(`--------------------------------`);
-  lines.push(`*Estimated Total: ${formatINR(grandTotal)}*`);
-  if (settings.gstNote) {
-    lines.push(`_(${settings.gstNote})_`);
+  if (hasPricedItem) {
+    lines.push(`*Estimated Total: ${formatINR(grandTotal)}*`);
+    if (settings.gstNote) {
+      lines.push(`_(${settings.gstNote})_`);
+    }
+  } else {
+    lines.push(`_Please share latest wholesale pricing for these items._`);
   }
   lines.push('');
   lines.push(`*Buyer Details:*`);
@@ -141,7 +156,7 @@ function buildCategoryPayload(cat: Omit<Category, 'id' | 'updatedAt'>) {
 }
 
 function buildProductPayload(prod: Omit<Product, 'id' | 'updatedAt'>) {
-  const cleanSku = (prod.sku || 'H21-001')
+  const cleanSku = (prod.sku || '')
     .trim()
     .replace(/[^A-Za-z0-9_\-\/]/g, '-')
     .slice(0, LIMITS.PRODUCT_SKU_MAX);
@@ -152,7 +167,7 @@ function buildProductPayload(prod: Omit<Product, 'id' | 'updatedAt'>) {
     .slice(0, LIMITS.PRODUCT_SPECS_MAX);
 
   const cleanTiers: BulkTier[] = (prod.bulkTiers || [])
-    .filter((t) => Number(t.minQty) >= 1 && Number(t.price) >= 0)
+    .filter((t) => Number(t.minQty) >= 1 && Number(t.price) > 0)
     .map((t) => ({
       minQty: Math.round(Number(t.minQty)),
       price: Number(Number(t.price).toFixed(2)),
@@ -160,12 +175,22 @@ function buildProductPayload(prod: Omit<Product, 'id' | 'updatedAt'>) {
     .sort((a, b) => a.minQty - b.minQty)
     .slice(0, LIMITS.PRODUCT_BULK_TIERS_MAX);
 
+  const safePrice = Number(prod.price);
+  const clampedPrice = Number.isFinite(safePrice) && safePrice > 0
+    ? Math.min(1000000, Number(safePrice.toFixed(2)))
+    : 0;
+
+  const safeMoq = Number(prod.moq);
+  const clampedMoq = Number.isFinite(safeMoq) && safeMoq >= 1
+    ? Math.min(100000, Math.round(safeMoq))
+    : 1;
+
   const payload: Record<string, unknown> = {
     name: clamp(prod.name, LIMITS.PRODUCT_NAME_MAX),
-    sku: cleanSku || 'H21-ITEM',
+    sku: cleanSku,
     categoryId: clamp(prod.categoryId, 128),
-    price: Math.max(0, Math.min(1000000, Number(Number(prod.price || 0).toFixed(2)))),
-    moq: Math.max(1, Math.min(100000, Math.round(Number(prod.moq) || 1))),
+    price: clampedPrice,
+    moq: clampedMoq,
     unit: ['pcs', 'box', 'carton'].includes(prod.unit) ? prod.unit : 'pcs',
     imageUrl: clamp(prod.imageUrl, LIMITS.PRODUCT_IMAGE_MAX),
     specs: cleanSpecs,
@@ -331,12 +356,14 @@ export async function removeCategory(id: string): Promise<void> {
 export async function saveProduct(prod: Product): Promise<void> {
   const path = `products/${prod.id}`;
   try {
-    const catRef = doc(db, 'categories', prod.categoryId);
-    const catSnap = await getDoc(catRef);
-    if (!catSnap.exists()) {
-      const defaultCat = DEFAULT_CATEGORIES.find((c) => c.id === prod.categoryId);
-      if (defaultCat) {
-        await setDoc(catRef, buildCategoryPayload(defaultCat));
+    if (prod.categoryId) {
+      const catRef = doc(db, 'categories', prod.categoryId);
+      const catSnap = await getDoc(catRef);
+      if (!catSnap.exists()) {
+        const defaultCat = DEFAULT_CATEGORIES.find((c) => c.id === prod.categoryId);
+        if (defaultCat) {
+          await setDoc(catRef, buildCategoryPayload(defaultCat));
+        }
       }
     }
     await setDoc(doc(db, 'products', prod.id), buildProductPayload(prod));

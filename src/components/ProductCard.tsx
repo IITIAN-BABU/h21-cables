@@ -29,15 +29,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   onUpdateCartQty,
   onZoom,
 }) => {
+  const safeMoq = Number.isFinite(product.moq) && product.moq >= 1 ? Math.round(product.moq) : 1;
   const [imgError, setImgError] = useState(false);
-  const [draftQty, setDraftQty] = useState<number>(product.moq);
+  const [draftQty, setDraftQty] = useState<number>(safeMoq);
   const [qtyHint, setQtyHint] = useState<string | null>(null);
   const qtyInputRef = useRef<HTMLInputElement | null>(null);
   const hintTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setDraftQty((prev) => (prev < product.moq ? product.moq : prev));
-  }, [product.moq]);
+    setDraftQty((prev) => (prev < safeMoq ? safeMoq : prev));
+  }, [safeMoq]);
 
   useEffect(() => {
     return () => {
@@ -60,15 +61,21 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   };
 
   const isSelected = cartQuantity > 0;
-  const activeQty = isSelected ? cartQuantity : draftQty;
+  const activeQty = isSelected ? cartQuantity : Math.max(safeMoq, draftQty);
   const effectivePrice = getEffectiveUnitPrice(product, activeQty);
-  const hasDiscount = effectivePrice < product.price;
+  const hasPrice = Number.isFinite(effectivePrice) && effectivePrice > 0;
+  const hasDiscount = hasPrice && product.price > 0 && effectivePrice < product.price;
   const stock = STOCK_CONFIG[product.stockStatus] || STOCK_CONFIG.in_stock;
   const isOutOfStock = product.stockStatus === 'out_of_stock';
-  const step = product.moq >= 25 ? 5 : 1;
+  const step = safeMoq >= 25 ? 5 : 1;
+  const displayTitle = product.name?.trim() || '';
+  const displaySku = product.sku?.trim() || '';
+  const accessibleName = displayTitle || displaySku || 'Product';
+  const specItems = (product.specs || []).map((s) => s.trim()).filter(Boolean);
+  const metaLine = [categoryName?.trim() || '', ...specItems].filter(Boolean).join(' · ');
 
   const commitQuantity = (nextQty: number) => {
-    const safe = Math.max(product.moq, nextQty);
+    const safe = Math.max(safeMoq, nextQty);
     if (isSelected) {
       onUpdateCartQty(product.id, safe);
     } else {
@@ -96,10 +103,10 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     if (isOutOfStock) return;
     showHint(null);
     if (isSelected) {
-      setDraftQty(Math.max(product.moq, cartQuantity));
+      setDraftQty(Math.max(safeMoq, cartQuantity));
       onRemoveFromOrder(product.id);
     } else {
-      onAddToOrder(product, Math.max(product.moq, activeQty));
+      onAddToOrder(product, Math.max(safeMoq, activeQty));
     }
   };
 
@@ -117,12 +124,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           type="button"
           onClick={() => onZoom(product)}
           className="block w-full h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-900"
-          aria-label={`View details and zoom ${product.name}`}
+          aria-label={`View details and zoom ${accessibleName}`}
         >
           {!imgError && product.imageUrl ? (
             <img
               src={product.imageUrl}
-              alt={product.name}
+              alt={accessibleName}
               referrerPolicy="no-referrer"
               onError={() => setImgError(true)}
               className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
@@ -131,7 +138,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           ) : (
             <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 text-slate-400 p-4">
               <Cable className="w-10 h-10 mb-2" />
-              <span className="font-mono text-xs text-slate-500">{product.sku}</span>
+              {displaySku && (
+                <span className="font-mono text-xs text-slate-500">{displaySku}</span>
+              )}
             </div>
           )}
         </button>
@@ -142,7 +151,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             type="button"
             onClick={handleToggleSelect}
             className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-bold shadow-sm hover:bg-emerald-700 transition-colors"
-            aria-label={`Unselect ${product.name}`}
+            aria-label={`Unselect ${accessibleName}`}
             title="Tap to unselect"
           >
             <Check className="w-3.5 h-3.5 stroke-[3]" />
@@ -154,7 +163,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           type="button"
           onClick={() => onZoom(product)}
           className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-lg bg-white/90 text-slate-700 flex items-center justify-center shadow-xs opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
-          aria-label={`Zoom ${product.name}`}
+          aria-label={`Zoom ${accessibleName}`}
         >
           <ZoomIn className="w-4 h-4" />
         </button>
@@ -164,46 +173,57 @@ export const ProductCard: React.FC<ProductCardProps> = ({
       <div className="flex flex-col flex-1 p-4">
         {/* Quiet unboxed kicker line */}
         <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-          <span className="font-mono font-medium text-slate-600 truncate">{product.sku}</span>
+          {displaySku ? (
+            <span className="font-mono font-medium text-slate-600 truncate">{displaySku}</span>
+          ) : (
+            <span />
+          )}
           <span className={`font-semibold whitespace-nowrap shrink-0 ${stock.className}`}>
             {stock.label}
           </span>
         </div>
 
         {/* Title (tapping toggles selection cleanly on mobile & desktop) */}
-        <h3 className="mt-1.5 text-[15px] sm:text-base font-bold text-slate-900 leading-snug line-clamp-2">
-          <button
-            type="button"
-            disabled={isOutOfStock}
-            onClick={handleToggleSelect}
-            className="text-left hover:text-blue-900 disabled:hover:text-slate-900 transition-colors cursor-pointer disabled:cursor-default"
-          >
-            {product.name}
-          </button>
-        </h3>
+        {displayTitle && (
+          <h3 className="mt-1.5 text-[15px] sm:text-base font-bold text-slate-900 leading-snug line-clamp-2">
+            <button
+              type="button"
+              disabled={isOutOfStock}
+              onClick={handleToggleSelect}
+              className="text-left hover:text-blue-900 disabled:hover:text-slate-900 transition-colors cursor-pointer disabled:cursor-default"
+            >
+              {displayTitle}
+            </button>
+          </h3>
+        )}
 
         {/* Quick Specs as clean inline metadata */}
-        {product.specs.length > 0 && (
+        {metaLine && (
           <p className="mt-1.5 text-xs text-slate-500 leading-relaxed line-clamp-2">
-            {categoryName ? `${categoryName} · ` : ''}
-            {product.specs.join(' · ')}
+            {metaLine}
           </p>
         )}
 
         {/* Price + Clickable MOQ / Quantity badge */}
         <div className="mt-auto pt-3.5 flex items-end justify-between gap-2 border-t border-slate-100">
-          <div>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-xl font-extrabold text-slate-900 font-mono tabular-nums tracking-tight">
-                {formatINR(effectivePrice)}
-              </span>
-              <span className="text-xs font-medium text-slate-500">/ {product.unit.replace(/s$/, '')}</span>
-              {hasDiscount && (
-                <span className="text-xs text-slate-400 line-through font-mono tabular-nums">
-                  {formatINR(product.price)}
+          <div className="min-w-0">
+            {hasPrice ? (
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xl font-extrabold text-slate-900 font-mono tabular-nums tracking-tight">
+                  {formatINR(effectivePrice)}
                 </span>
-              )}
-            </div>
+                <span className="text-xs font-medium text-slate-500">
+                  / {product.unit.replace(/s$/, '')}
+                </span>
+                {hasDiscount && (
+                  <span className="text-xs text-slate-400 line-through font-mono tabular-nums">
+                    {formatINR(product.price)}
+                  </span>
+                )}
+              </div>
+            ) : (
+              <span className="text-xs font-semibold text-slate-400">Rate on inquiry</span>
+            )}
             {product.bulkTiers && product.bulkTiers.length > 0 && (
               <p className="text-[11px] font-medium text-emerald-700 mt-0.5 tabular-nums">
                 Bulk: {product.bulkTiers[product.bulkTiers.length - 1].minQty}+ @{' '}
@@ -212,28 +232,30 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             )}
           </div>
 
-          <div className="text-right shrink-0">
-            <button
-              type="button"
-              disabled={isOutOfStock}
-              onClick={focusQtyEditor}
-              title={isOutOfStock ? 'Unavailable' : 'Tap to edit quantity'}
-              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-bold whitespace-nowrap tabular-nums transition-colors ${
-                isOutOfStock
-                  ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
-                  : isSelected
-                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 cursor-pointer'
-                  : 'bg-amber-50 text-amber-800 border-amber-200/80 hover:bg-amber-100 cursor-pointer'
-              }`}
-            >
-              <span>
-                {isSelected
-                  ? `Qty: ${activeQty} ${product.unit}`
-                  : `Min. ${product.moq} ${product.unit}`}
-              </span>
-              {!isOutOfStock && <Pencil className="w-3 h-3 opacity-70" />}
-            </button>
-          </div>
+          {(isSelected || safeMoq > 1) && (
+            <div className="text-right shrink-0">
+              <button
+                type="button"
+                disabled={isOutOfStock}
+                onClick={focusQtyEditor}
+                title={isOutOfStock ? 'Unavailable' : 'Tap to edit quantity'}
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-bold whitespace-nowrap tabular-nums transition-colors ${
+                  isOutOfStock
+                    ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
+                    : isSelected
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 cursor-pointer'
+                    : 'bg-amber-50 text-amber-800 border-amber-200/80 hover:bg-amber-100 cursor-pointer'
+                }`}
+              >
+                <span>
+                  {isSelected
+                    ? `Qty: ${activeQty} ${product.unit}`
+                    : `Min. ${safeMoq} ${product.unit}`}
+                </span>
+                {!isOutOfStock && <Pencil className="w-3 h-3 opacity-70" />}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* Quantity Stepper + Select / Unselect Toggle CTA */}
@@ -252,7 +274,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             <button
               type="button"
               onClick={decrease}
-              disabled={isOutOfStock || activeQty <= product.moq}
+              disabled={isOutOfStock || activeQty <= safeMoq}
               className="w-9 h-full flex items-center justify-center text-slate-600 hover:text-slate-900 disabled:text-slate-300 disabled:cursor-not-allowed transition-colors"
               aria-label="Decrease quantity"
             >
@@ -261,12 +283,12 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             <EditableQuantityInput
               inputRef={qtyInputRef}
               value={activeQty}
-              moq={product.moq}
+              moq={safeMoq}
               unit={product.unit}
               disabled={isOutOfStock}
               onCommit={commitQuantity}
               onInvalidHint={showHint}
-              ariaLabel={`Order quantity for ${product.name}`}
+              ariaLabel={`Order quantity for ${accessibleName}`}
               className="w-12 text-center font-mono text-sm font-bold text-slate-900 tabular-nums focus:outline-none bg-transparent"
             />
             <button

@@ -229,11 +229,11 @@ export default function App() {
       if (!q) return true;
       const catName = (categoryNameMap[p.categoryId] || '').toLowerCase();
       return (
-        p.name.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q) ||
+        (p.name || '').toLowerCase().includes(q) ||
+        (p.sku || '').toLowerCase().includes(q) ||
         catName.includes(q) ||
         (p.description || '').toLowerCase().includes(q) ||
-        p.specs.some((s) => s.toLowerCase().includes(q))
+        (p.specs || []).some((s) => s.toLowerCase().includes(q))
       );
     });
   }, [products, selectedCategoryId, searchQuery, categoryNameMap]);
@@ -244,7 +244,9 @@ export default function App() {
       .map(([productId, qty]) => {
         const product = products.find((p) => p.id === productId);
         if (!product) return null;
-        return { product, quantity: Math.max(product.moq, qty) };
+        const safeMoq =
+          Number.isFinite(product.moq) && product.moq >= 1 ? Math.round(product.moq) : 1;
+        return { product, quantity: Math.max(safeMoq, qty) };
       })
       .filter((item): item is CartItem => item !== null);
   }, [cart, products]);
@@ -259,25 +261,28 @@ export default function App() {
   );
 
   const handleAddToOrder = (product: Product, qty: number) => {
-    const safeQty = Math.max(product.moq, qty);
+    const safeMoq =
+      Number.isFinite(product.moq) && product.moq >= 1 ? Math.round(product.moq) : 1;
+    const safeQty = Math.max(safeMoq, qty);
+    const label = product.sku?.trim() || product.name?.trim() || 'item';
     setCart((prev) => ({
       ...prev,
       [product.id]: safeQty,
     }));
-    setCartNotice(`Added ${safeQty} ${product.unit} of ${product.sku} to order`);
+    const msg = `Added ${safeQty} ${product.unit} of ${label} to order`;
+    setCartNotice(msg);
     window.setTimeout(() => {
-      setCartNotice((curr) =>
-        curr === `Added ${safeQty} ${product.unit} of ${product.sku} to order` ? null : curr
-      );
+      setCartNotice((curr) => (curr === msg ? null : curr));
     }, 2600);
   };
 
   const handleUpdateCartQty = (productId: string, qty: number) => {
     const prod = products.find((p) => p.id === productId);
     if (!prod) return;
+    const safeMoq = Number.isFinite(prod.moq) && prod.moq >= 1 ? Math.round(prod.moq) : 1;
     setCart((prev) => ({
       ...prev,
-      [productId]: Math.max(prod.moq, qty),
+      [productId]: Math.max(safeMoq, qty),
     }));
   };
 
@@ -289,7 +294,8 @@ export default function App() {
       return next;
     });
     if (prod) {
-      const msg = `Removed ${prod.sku} from order`;
+      const label = prod.sku?.trim() || prod.name?.trim() || 'item';
+      const msg = `Removed ${label} from order`;
       setCartNotice(msg);
       window.setTimeout(() => {
         setCartNotice((curr) => (curr === msg ? null : curr));
@@ -472,8 +478,13 @@ export default function App() {
                     </div>
                     <div>
                       <p className="text-sm font-bold tabular-nums">
-                        {cartItems.length} {cartItems.length === 1 ? 'model' : 'models'} in your bulk order · Est.{' '}
-                        <span className="font-mono text-emerald-300">{formatINR(cartTotal)}</span>
+                        {cartItems.length} {cartItems.length === 1 ? 'model' : 'models'} in your bulk order
+                        {cartTotal > 0 && (
+                          <>
+                            {' · Est. '}
+                            <span className="font-mono text-emerald-300">{formatINR(cartTotal)}</span>
+                          </>
+                        )}
                       </p>
                       <p className="text-xs text-slate-300">
                         Open order summary to review MOQ quantities and send on WhatsApp.
