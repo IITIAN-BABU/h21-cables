@@ -4,6 +4,7 @@ import {
   ArrowUp,
   Eye,
   EyeOff,
+  Link2,
   Monitor,
   Pencil,
   Plus,
@@ -16,6 +17,7 @@ import {
 import {
   getBannerDesktopImage,
   getBannerMobileImage,
+  getSafeBannerLink,
   removeBanner,
   sanitizeId,
   saveBanner,
@@ -49,20 +51,19 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
   }, [settings.bannerIntervalSeconds]);
 
   const sorted = [...banners].sort((a, b) => a.order - b.order);
+  const isAtLimit = sorted.length >= LIMITS.BANNER_COUNT_MAX;
 
   const startNew = () => {
-    if (sorted.length >= LIMITS.BANNER_COUNT_MAX) {
+    if (isAtLimit) {
       onNotify(`Maximum ${LIMITS.BANNER_COUNT_MAX} banners allowed.`, 'error');
       return;
     }
     setEditing({
       id: '',
       title: '',
-      subtitle: '',
-      ctaText: 'Browse Catalog',
-      ctaTarget: '#catalog',
       desktopImageUrl: '',
       mobileImageUrl: '',
+      linkUrl: '',
       order: sorted.length + 1,
       active: true,
     });
@@ -70,9 +71,13 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
 
   const openEdit = (banner: Banner) => {
     setEditing({
-      ...banner,
+      id: banner.id,
+      title: banner.title || '',
       desktopImageUrl: banner.desktopImageUrl || banner.desktopImage || '',
       mobileImageUrl: banner.mobileImageUrl || banner.mobileImage || '',
+      linkUrl: banner.linkUrl || '',
+      order: banner.order,
+      active: banner.active,
     });
   };
 
@@ -105,25 +110,38 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
-    const desktopUrl = (editing.desktopImageUrl || '').trim();
-    const mobileUrl = (editing.mobileImageUrl || '').trim();
-    if (!editing.title.trim()) {
-      onNotify('Banner headline is required.', 'error');
+
+    if (!editing.id && isAtLimit) {
+      onNotify(`Maximum ${LIMITS.BANNER_COUNT_MAX} banners allowed.`, 'error');
       return;
     }
+
+    const desktopUrl = (editing.desktopImageUrl || '').trim();
+    const mobileUrl = (editing.mobileImageUrl || '').trim();
     if (!desktopUrl && !mobileUrl) {
       onNotify('Please provide at least a Desktop or Mobile image URL.', 'error');
       return;
     }
 
+    const rawLink = (editing.linkUrl || '').trim();
+    if (rawLink && !getSafeBannerLink({ linkUrl: rawLink })) {
+      onNotify('Link must start with https://, http://, /, or #.', 'error');
+      return;
+    }
+
+    const cleanLabel = editing.title.trim() || `Banner ${editing.order || sorted.length + 1}`;
+
     setSaving(true);
     try {
-      const id = editing.id || sanitizeId('banner', editing.title);
+      const id = editing.id || sanitizeId('banner', cleanLabel);
       await saveBanner({
-        ...editing,
         id,
+        title: cleanLabel,
         desktopImageUrl: desktopUrl || mobileUrl,
         mobileImageUrl: mobileUrl || undefined,
+        linkUrl: rawLink || undefined,
+        order: editing.order,
+        active: editing.active,
       });
       onNotify(editing.id ? 'Banner updated.' : 'Banner added.');
       setEditing(null);
@@ -182,15 +200,21 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
     try {
       await Promise.all([
         saveBanner({
-          ...current,
+          id: current.id,
+          title: current.title,
           desktopImageUrl: getBannerDesktopImage(current),
           mobileImageUrl: current.mobileImageUrl || current.mobileImage,
+          linkUrl: current.linkUrl,
+          active: current.active,
           order: swap.order === current.order ? target + 1 : swap.order,
         }),
         saveBanner({
-          ...swap,
+          id: swap.id,
+          title: swap.title,
           desktopImageUrl: getBannerDesktopImage(swap),
           mobileImageUrl: swap.mobileImageUrl || swap.mobileImage,
+          linkUrl: swap.linkUrl,
+          active: swap.active,
           order: swap.order === current.order ? idx + 1 : current.order,
         }),
       ]);
@@ -206,9 +230,12 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
     setSaving(true);
     try {
       await saveBanner({
-        ...banner,
+        id: banner.id,
+        title: banner.title,
         desktopImageUrl: getBannerDesktopImage(banner),
         mobileImageUrl: banner.mobileImageUrl || banner.mobileImage,
+        linkUrl: banner.linkUrl,
+        order: banner.order,
         active: !banner.active,
       });
       onNotify(banner.active ? 'Banner hidden.' : 'Banner activated.');
@@ -223,6 +250,9 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
     setSaving(true);
     try {
       await removeBanner(banner.id);
+      if (editing?.id === banner.id) {
+        setEditing(null);
+      }
       onNotify('Banner deleted.');
     } catch {
       onNotify('Failed to delete banner.', 'error');
@@ -233,28 +263,49 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
 
   const previewDesktopSrc = editing ? getBannerDesktopImage(editing) : '';
   const previewMobileSrc = editing ? getBannerMobileImage(editing) : '';
+  const previewSafeLink = editing ? getSafeBannerLink(editing) : '';
 
   return (
     <div className="space-y-6">
-      {/* Header + Add CTA */}
+      {/* Header + Counter + Add CTA */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold text-slate-900">Hero Promotional Banners</h2>
-          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-            Manage up to {LIMITS.BANNER_COUNT_MAX} swipeable slides ({sorted.length}/
-            {LIMITS.BANNER_COUNT_MAX} used).
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-lg font-bold text-slate-900">Hero Promotional Banners</h2>
+            <span
+              className={`px-2 py-0.5 rounded-md font-mono text-[11px] font-bold tabular-nums ${
+                isAtLimit
+                  ? 'bg-amber-100 text-amber-900'
+                  : 'bg-slate-100 text-slate-700'
+              }`}
+            >
+              {sorted.length} / {LIMITS.BANNER_COUNT_MAX} banners
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Clean image-only slides with zero overlaid text. Maximum {LIMITS.BANNER_COUNT_MAX} banners.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={startNew}
-          disabled={!isCloudReady || sorted.length >= LIMITS.BANNER_COUNT_MAX}
-          className="inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-blue-900 disabled:bg-slate-300 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-4 h-4" />
-          Add Banner
-        </button>
+        {!isAtLimit ? (
+          <button
+            type="button"
+            onClick={startNew}
+            disabled={!isCloudReady}
+            className="inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-blue-900 disabled:bg-slate-300 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-4 h-4" />
+            Add Banner
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled
+            className="inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-lg bg-slate-200 text-slate-500 text-xs font-bold cursor-not-allowed whitespace-nowrap shrink-0"
+          >
+            Limit reached ({LIMITS.BANNER_COUNT_MAX} / {LIMITS.BANNER_COUNT_MAX})
+          </button>
+        )}
       </div>
 
       {/* Ratio Guide & Global Auto-Slide Engine Controls */}
@@ -309,7 +360,7 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
         </div>
       </div>
 
-      {/* Editor Form with Live Side-by-Side Desktop & Mobile Preview */}
+      {/* Editor Form with Live Clean Side-by-Side Desktop & Mobile Preview */}
       {editing && (
         <form
           onSubmit={handleSave}
@@ -321,7 +372,7 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
                 {editing.id ? 'Edit Promotional Banner' : 'New Promotional Banner'}
               </h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Desktop: 1600x900 (16:9) | Mobile: 1080x608 (16:9) or 4:3
+                Images display completely clean with no text overlaid on top.
               </p>
             </div>
             <button
@@ -337,30 +388,15 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
           <div className="grid sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Headline *
+                Banner Name (Admin only — not shown on image)
               </label>
               <input
                 type="text"
-                required
                 maxLength={LIMITS.BANNER_TITLE_MAX}
                 value={editing.title}
                 onChange={(e) => setEditing({ ...editing, title: e.target.value })}
-                placeholder="e.g. Direct Factory Wholesale Data Cables"
+                placeholder="e.g. Wholesale Type-C Promo"
                 className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
-              />
-            </div>
-
-            <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Subtitle
-              </label>
-              <textarea
-                rows={2}
-                maxLength={LIMITS.BANNER_SUBTITLE_MAX}
-                value={editing.subtitle || ''}
-                onChange={(e) => setEditing({ ...editing, subtitle: e.target.value })}
-                placeholder="Short offer message for bulk buyers"
-                className="w-full p-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
               />
             </div>
 
@@ -427,20 +463,27 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Button Label
+              <label
+                htmlFor="banner-link-input"
+                className="block text-xs font-semibold text-slate-700 mb-1"
+              >
+                Link URL (Optional)
               </label>
               <input
+                id="banner-link-input"
                 type="text"
-                maxLength={LIMITS.BANNER_CTA_TEXT_MAX}
-                value={editing.ctaText || ''}
-                onChange={(e) => setEditing({ ...editing, ctaText: e.target.value })}
-                placeholder="Browse Catalog"
-                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                maxLength={LIMITS.BANNER_LINK_MAX}
+                value={editing.linkUrl || ''}
+                onChange={(e) => setEditing({ ...editing, linkUrl: e.target.value })}
+                placeholder="https://..., /path, or #catalog"
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
               />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Optional — leave blank for clean image-only banner
+              </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 items-start">
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Slide Order
@@ -451,10 +494,10 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
                   max={99}
                   value={editing.order}
                   onChange={(e) => setEditing({ ...editing, order: Number(e.target.value) || 0 })}
-                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900"
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 bg-white font-mono text-sm text-slate-900 tabular-nums"
                 />
               </div>
-              <label className="flex items-center gap-2 pt-6 cursor-pointer select-none">
+              <label className="flex items-center gap-2 pt-7 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   checked={editing.active}
@@ -466,9 +509,22 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
             </div>
           </div>
 
-          {/* Live Side-by-Side Desktop & Mobile Preview */}
+          {/* Live Clean Side-by-Side Desktop & Mobile Preview (Zero overlay text) */}
           <div className="pt-3 border-t border-slate-200 space-y-3">
-            <h4 className="text-xs font-bold text-slate-700">Live Side-by-Side Preview</h4>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h4 className="text-xs font-bold text-slate-700">Live Side-by-Side Preview</h4>
+              <span className="text-[11px] text-slate-500 inline-flex items-center gap-1">
+                {previewSafeLink ? (
+                  <>
+                    <Link2 className="w-3.5 h-3.5 text-blue-900" />
+                    <span className="truncate max-w-[260px]">Clickable → {previewSafeLink}</span>
+                  </>
+                ) : (
+                  'Non-clickable image-only banner'
+                )}
+              </span>
+            </div>
+
             <div className="grid lg:grid-cols-12 gap-4 items-start">
               {/* Desktop 16:9 Preview */}
               <div className="lg:col-span-8 space-y-1.5">
@@ -489,22 +545,6 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
                       Add a Desktop image URL to preview
                     </div>
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/55 to-slate-950/15" />
-                  <div className="absolute inset-0 p-5 flex flex-col justify-center max-w-md">
-                    <p className="text-lg font-extrabold text-white leading-tight line-clamp-2">
-                      {editing.title || 'Your Banner Headline'}
-                    </p>
-                    {editing.subtitle && (
-                      <p className="mt-1.5 text-[11px] text-slate-200 line-clamp-2">
-                        {editing.subtitle}
-                      </p>
-                    )}
-                    {editing.ctaText && (
-                      <span className="mt-3 self-start px-3 py-1.5 rounded-md bg-white text-slate-900 text-[11px] font-bold">
-                        {editing.ctaText}
-                      </span>
-                    )}
-                  </div>
                 </div>
               </div>
 
@@ -527,22 +567,6 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
                       Add Mobile or Desktop image URL
                     </div>
                   )}
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/35 to-transparent" />
-                  <div className="absolute inset-0 p-4 flex flex-col justify-end">
-                    <p className="text-sm font-extrabold text-white leading-snug line-clamp-2">
-                      {editing.title || 'Your Banner Headline'}
-                    </p>
-                    {editing.subtitle && (
-                      <p className="mt-1 text-[10px] text-slate-200 line-clamp-2">
-                        {editing.subtitle}
-                      </p>
-                    )}
-                    {editing.ctaText && (
-                      <span className="mt-2 self-start px-2.5 py-1 rounded-md bg-white text-slate-900 text-[10px] font-bold">
-                        {editing.ctaText}
-                      </span>
-                    )}
-                  </div>
                 </div>
               </div>
             </div>
@@ -572,6 +596,7 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
       <div className="grid sm:grid-cols-2 gap-4">
         {sorted.map((banner, idx) => {
           const thumbSrc = getBannerDesktopImage(banner);
+          const safeLink = getSafeBannerLink(banner);
           const hasSeparateMobile = Boolean(
             (banner.mobileImageUrl && banner.mobileImageUrl !== banner.desktopImageUrl) ||
               (banner.mobileImage && banner.mobileImage !== banner.desktopImage)
@@ -581,33 +606,39 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
               key={banner.id}
               className="border border-slate-200 rounded-xl overflow-hidden bg-white flex flex-col"
             >
+              {/* Clean thumbnail with zero overlay text */}
               <div className="relative aspect-[16/9] bg-slate-900">
-                {thumbSrc && (
+                {thumbSrc ? (
                   <img
                     src={thumbSrc}
-                    alt={banner.title}
+                    alt={banner.title || `Slide ${idx + 1}`}
                     referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover object-center opacity-85"
+                    className={`w-full h-full object-cover object-center ${
+                      banner.active ? '' : 'opacity-45 grayscale'
+                    }`}
                   />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+                    No image
+                  </div>
                 )}
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-transparent p-4 flex flex-col justify-end">
-                  <p className="text-sm font-bold text-white line-clamp-1">{banner.title}</p>
-                  {banner.subtitle && (
-                    <p className="text-xs text-slate-200 line-clamp-1 mt-0.5">{banner.subtitle}</p>
-                  )}
-                </div>
               </div>
+
               <div className="p-3 flex items-center justify-between gap-2 bg-slate-50 border-t border-slate-100">
                 <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-900 truncate">
+                    {banner.title || `Banner #${idx + 1}`}
+                  </p>
                   <span
-                    className={`block text-xs font-semibold ${
+                    className={`block text-[11px] font-semibold mt-0.5 tabular-nums ${
                       banner.active ? 'text-emerald-700' : 'text-amber-700'
                     }`}
                   >
                     Slide #{idx + 1} · {banner.active ? 'Active' : 'Hidden'}
                   </span>
-                  <span className="block text-[11px] text-slate-500">
-                    {hasSeparateMobile ? 'Custom desktop + mobile art' : 'Shared desktop/mobile art'}
+                  <span className="block text-[11px] text-slate-500 truncate">
+                    {hasSeparateMobile ? 'Custom desktop + mobile art' : 'Shared art'} ·{' '}
+                    {safeLink ? `Link: ${safeLink}` : 'No link'}
                   </span>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">

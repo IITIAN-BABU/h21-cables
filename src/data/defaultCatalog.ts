@@ -157,10 +157,8 @@ export const DEFAULT_PRODUCTS: Product[] = [
 export const DEFAULT_BANNERS: Banner[] = [
   {
     id: 'banner-factory-direct',
-    title: 'Direct Factory Wholesale Data Cables',
-    subtitle: 'Cut out middlemen. Factory-tested Type-C, V8, Lightning-compatible, and 100W braided cables starting from ₹18/pc in bulk.',
-    ctaText: 'Browse Catalog',
-    ctaTarget: '#catalog',
+    title: 'Direct Factory Wholesale Banner',
+    linkUrl: '',
     desktopImageUrl: '/src/assets/images/hero_cable_factory_1797785088466.jpg',
     mobileImageUrl: '/src/assets/images/hero_cable_factory_1797785088466.jpg',
     order: 1,
@@ -168,10 +166,8 @@ export const DEFAULT_BANNERS: Banner[] = [
   },
   {
     id: 'banner-bulk-dispatch',
-    title: 'Ready Stock & Same-Day Bulk Dispatch',
-    subtitle: 'Tiered pricing for mobile retailers and regional distributors. Low MOQs starting at 20 pcs with direct WhatsApp ordering.',
-    ctaText: 'View Bulk Rates',
-    ctaTarget: '#catalog',
+    title: 'Bulk Stock & Dispatch Banner',
+    linkUrl: '',
     desktopImageUrl: '/src/assets/images/hero_bulk_offers_1797785089158.jpg',
     mobileImageUrl: '/src/assets/images/hero_bulk_offers_1797785089158.jpg',
     order: 2,

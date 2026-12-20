@@ -42,6 +42,7 @@ export interface Banner {
   subtitle?: string;
   ctaText?: string;
   ctaTarget?: string;
+  linkUrl?: string;
   desktopImageUrl: string;
   mobileImageUrl?: string;
   /** @deprecated Legacy alias supported when reading older Firestore documents */
@@ -102,7 +103,8 @@ export const LIMITS = {
   BANNER_SUBTITLE_MAX: 200,
   BANNER_CTA_TEXT_MAX: 40,
   BANNER_CTA_TARGET_MAX: 120,
-  BANNER_COUNT_MAX: 5,
+  BANNER_LINK_MAX: 500,
+  BANNER_COUNT_MAX: 6,
   BUSINESS_NAME_MAX: 100,
   SHORT_NAME_MAX: 30,
   TAGLINE_MAX: 120,

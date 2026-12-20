@@ -66,6 +66,7 @@ service cloud.firestore {
         (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 200)) &&
         (!('ctaText' in data) || (data.ctaText is string && data.ctaText.size() <= 40)) &&
         (!('ctaTarget' in data) || (data.ctaTarget is string && data.ctaTarget.size() <= 120)) &&
+        (!('linkUrl' in data) || (data.linkUrl is string && data.linkUrl.size() <= 500)) &&
         (
           ('desktopImageUrl' in data && data.desktopImageUrl is string && data.desktopImageUrl.size() >= 1 && data.desktopImageUrl.size() <= 1000) ||
           ('desktopImage' in data && data.desktopImage is string && data.desktopImage.size() >= 1 && data.desktopImage.size() <= 1000)
@@ -137,19 +138,19 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(productId);
     }
 
-    // Public promotional hero banners (managed by logged-in admin)
+    // Public promotional hero banners (managed by logged-in admin, max 6 in client UI)
     match /banners/{bannerId} {
       allow get: if isValidId(bannerId);
       allow list: if true;
       allow create: if isAdmin() &&
         isValidId(bannerId) &&
         incoming().keys().hasAll(['title', 'desktopImageUrl', 'order', 'active', 'updatedAt']) &&
-        incoming().keys().hasOnly(['title', 'subtitle', 'ctaText', 'ctaTarget', 'desktopImageUrl', 'mobileImageUrl', 'desktopImage', 'mobileImage', 'order', 'active', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'subtitle', 'ctaText', 'ctaTarget', 'linkUrl', 'desktopImageUrl', 'mobileImageUrl', 'desktopImage', 'mobileImage', 'order', 'active', 'updatedAt']) &&
         isValidBanner(incoming());
       allow update: if isAdmin() &&
         isValidId(bannerId) &&
         isValidBanner(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'ctaText', 'ctaTarget', 'desktopImageUrl', 'mobileImageUrl', 'desktopImage', 'mobileImage', 'order', 'active', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'ctaText', 'ctaTarget', 'linkUrl', 'desktopImageUrl', 'mobileImageUrl', 'desktopImage', 'mobileImage', 'order', 'active', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(bannerId);
     }
 

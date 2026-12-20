@@ -217,15 +217,32 @@ export function getBannerMobileImage(banner: Partial<Banner>): string {
   );
 }
 
+export function getSafeBannerLink(banner: Partial<Banner>): string {
+  const raw = (banner.linkUrl ?? '').trim();
+  if (!raw) return '';
+  if (raw.startsWith('#')) return raw;
+  if (raw.startsWith('/') && !raw.startsWith('//')) return raw;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
 function buildBannerPayload(banner: Omit<Banner, 'id' | 'updatedAt'>) {
   const desktop = clamp(
     banner.desktopImageUrl || banner.desktopImage || banner.mobileImageUrl || banner.mobileImage,
     LIMITS.PRODUCT_IMAGE_MAX
   );
   const mobile = clamp(banner.mobileImageUrl || banner.mobileImage, LIMITS.PRODUCT_IMAGE_MAX);
+  const linkUrl = clamp(banner.linkUrl, LIMITS.BANNER_LINK_MAX);
 
   const payload: Record<string, unknown> = {
-    title: clamp(banner.title, LIMITS.BANNER_TITLE_MAX),
+    title: clamp(banner.title, LIMITS.BANNER_TITLE_MAX) || 'Banner',
     desktopImageUrl: desktop,
     order: Math.max(0, Math.min(99, Math.round(Number(banner.order) || 0))),
     active: Boolean(banner.active),
@@ -237,6 +254,7 @@ function buildBannerPayload(banner: Omit<Banner, 'id' | 'updatedAt'>) {
   if (ctaText) payload.ctaText = ctaText;
   const ctaTarget = clamp(banner.ctaTarget, LIMITS.BANNER_CTA_TARGET_MAX);
   if (ctaTarget) payload.ctaTarget = ctaTarget;
+  if (linkUrl) payload.linkUrl = linkUrl;
   if (mobile) payload.mobileImageUrl = mobile;
 
   return payload;
