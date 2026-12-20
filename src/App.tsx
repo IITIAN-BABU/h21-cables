@@ -282,11 +282,19 @@ export default function App() {
   };
 
   const handleRemoveCartItem = (productId: string) => {
+    const prod = products.find((p) => p.id === productId);
     setCart((prev) => {
       const next = { ...prev };
       delete next[productId];
       return next;
     });
+    if (prod) {
+      const msg = `Removed ${prod.sku} from order`;
+      setCartNotice(msg);
+      window.setTimeout(() => {
+        setCartNotice((curr) => (curr === msg ? null : curr));
+      }, 2200);
+    }
   };
 
   const handleClearCart = () => setCart({});
@@ -427,6 +435,7 @@ export default function App() {
                       categoryName={categoryNameMap[product.categoryId]}
                       cartQuantity={cart[product.id] || 0}
                       onAddToOrder={handleAddToOrder}
+                      onRemoveFromOrder={handleRemoveCartItem}
                       onUpdateCartQty={handleUpdateCartQty}
                       onZoom={setZoomProduct}
                     />

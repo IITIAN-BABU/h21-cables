@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Cable, Minus, Plus, ShoppingBag, ZoomIn } from 'lucide-react';
+import { Cable, Check, Minus, Plus, ShoppingBag, ZoomIn } from 'lucide-react';
 import { formatINR, getEffectiveUnitPrice } from '../lib/catalogService';
 import { Product } from '../types/catalog';
 
@@ -8,6 +8,7 @@ interface ProductCardProps {
   categoryName?: string;
   cartQuantity?: number;
   onAddToOrder: (product: Product, qty: number) => void;
+  onRemoveFromOrder: (productId: string) => void;
   onUpdateCartQty: (productId: string, qty: number) => void;
   onZoom: (product: Product) => void;
 }
@@ -23,6 +24,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   categoryName,
   cartQuantity = 0,
   onAddToOrder,
+  onRemoveFromOrder,
   onUpdateCartQty,
   onZoom,
 }) => {
@@ -33,7 +35,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     setDraftQty((prev) => (prev < product.moq ? product.moq : prev));
   }, [product.moq]);
 
-  const activeQty = cartQuantity > 0 ? cartQuantity : draftQty;
+  const isSelected = cartQuantity > 0;
+  const activeQty = isSelected ? cartQuantity : draftQty;
   const effectivePrice = getEffectiveUnitPrice(product, activeQty);
   const hasDiscount = effectivePrice < product.price;
   const stock = STOCK_CONFIG[product.stockStatus] || STOCK_CONFIG.in_stock;
@@ -42,7 +45,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
   const decrease = () => {
     const next = Math.max(product.moq, activeQty - step);
-    if (cartQuantity > 0) {
+    if (isSelected) {
       onUpdateCartQty(product.id, next);
     } else {
       setDraftQty(next);
@@ -51,7 +54,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
   const increase = () => {
     const next = activeQty + step;
-    if (cartQuantity > 0) {
+    if (isSelected) {
       onUpdateCartQty(product.id, next);
     } else {
       setDraftQty(next);
@@ -62,41 +65,79 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     const parsed = parseInt(raw, 10);
     if (Number.isNaN(parsed)) return;
     const clamped = Math.max(product.moq, parsed);
-    if (cartQuantity > 0) {
+    if (isSelected) {
       onUpdateCartQty(product.id, clamped);
     } else {
       setDraftQty(clamped);
     }
   };
 
+  const handleToggleSelect = () => {
+    if (isOutOfStock) return;
+    if (isSelected) {
+      setDraftQty(Math.max(product.moq, cartQuantity));
+      onRemoveFromOrder(product.id);
+    } else {
+      onAddToOrder(product, Math.max(product.moq, activeQty));
+    }
+  };
+
   return (
-    <article className="group flex flex-col bg-white rounded-xl border border-slate-200 overflow-hidden transition-all duration-200 hover:border-slate-300 hover:shadow-md">
+    <article
+      className={`group flex flex-col rounded-xl border overflow-hidden transition-all duration-150 ${
+        isSelected
+          ? 'bg-emerald-50/20 border-emerald-600 ring-2 ring-emerald-500/20 shadow-sm'
+          : 'bg-white border-slate-200 hover:border-slate-300 hover:shadow-md'
+      }`}
+    >
       {/* Image area (tap/click to zoom) */}
-      <button
-        type="button"
-        onClick={() => onZoom(product)}
-        className="relative aspect-[4/3] w-full bg-slate-100 overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-900"
-        aria-label={`View details and zoom ${product.name}`}
-      >
-        {!imgError && product.imageUrl ? (
-          <img
-            src={product.imageUrl}
-            alt={product.name}
-            referrerPolicy="no-referrer"
-            onError={() => setImgError(true)}
-            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-            loading="lazy"
-          />
-        ) : (
-          <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 text-slate-400 p-4">
-            <Cable className="w-10 h-10 mb-2" />
-            <span className="font-mono text-xs text-slate-500">{product.sku}</span>
-          </div>
+      <div className="relative aspect-[4/3] w-full bg-slate-100 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => onZoom(product)}
+          className="block w-full h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-900"
+          aria-label={`View details and zoom ${product.name}`}
+        >
+          {!imgError && product.imageUrl ? (
+            <img
+              src={product.imageUrl}
+              alt={product.name}
+              referrerPolicy="no-referrer"
+              onError={() => setImgError(true)}
+              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+              loading="lazy"
+            />
+          ) : (
+            <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 text-slate-400 p-4">
+              <Cable className="w-10 h-10 mb-2" />
+              <span className="font-mono text-xs text-slate-500">{product.sku}</span>
+            </div>
+          )}
+        </button>
+
+        {/* Subtle checkmark toggle badge when selected */}
+        {isSelected && (
+          <button
+            type="button"
+            onClick={handleToggleSelect}
+            className="absolute top-2.5 left-2.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-600 text-white text-[11px] font-bold shadow-sm hover:bg-emerald-700 transition-colors"
+            aria-label={`Unselect ${product.name}`}
+            title="Tap to unselect"
+          >
+            <Check className="w-3.5 h-3.5 stroke-[3]" />
+            <span>Selected</span>
+          </button>
         )}
-        <span className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-lg bg-white/90 text-slate-700 flex items-center justify-center shadow-xs opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+
+        <button
+          type="button"
+          onClick={() => onZoom(product)}
+          className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-lg bg-white/90 text-slate-700 flex items-center justify-center shadow-xs opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+          aria-label={`Zoom ${product.name}`}
+        >
           <ZoomIn className="w-4 h-4" />
-        </span>
-      </button>
+        </button>
+      </div>
 
       {/* Card Body */}
       <div className="flex flex-col flex-1 p-4">
@@ -108,12 +149,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </span>
         </div>
 
-        {/* Title */}
+        {/* Title (tapping toggles selection cleanly on mobile & desktop) */}
         <h3 className="mt-1.5 text-[15px] sm:text-base font-bold text-slate-900 leading-snug line-clamp-2">
           <button
             type="button"
-            onClick={() => onZoom(product)}
-            className="text-left hover:text-blue-900 transition-colors"
+            disabled={isOutOfStock}
+            onClick={handleToggleSelect}
+            className="text-left hover:text-blue-900 disabled:hover:text-slate-900 transition-colors cursor-pointer disabled:cursor-default"
           >
             {product.name}
           </button>
@@ -156,11 +198,15 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </div>
         </div>
 
-        {/* Quantity Stepper + Add to Order CTA */}
+        {/* Quantity Stepper + Select / Unselect Toggle CTA */}
         <div className="mt-3 flex items-center gap-2">
           <div
             className={`flex items-center border rounded-lg h-11 shrink-0 ${
-              isOutOfStock ? 'border-slate-200 bg-slate-50 opacity-60' : 'border-slate-300 bg-white'
+              isOutOfStock
+                ? 'border-slate-200 bg-slate-50 opacity-60'
+                : isSelected
+                ? 'border-emerald-300 bg-white'
+                : 'border-slate-300 bg-white'
             }`}
           >
             <button
@@ -181,7 +227,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               onBlur={(e) => {
                 const parsed = parseInt(e.target.value, 10);
                 if (Number.isNaN(parsed) || parsed < product.moq) {
-                  if (cartQuantity > 0) onUpdateCartQty(product.id, product.moq);
+                  if (isSelected) onUpdateCartQty(product.id, product.moq);
                   else setDraftQty(product.moq);
                 }
               }}
@@ -202,17 +248,24 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           <button
             type="button"
             disabled={isOutOfStock}
-            onClick={() => onAddToOrder(product, activeQty)}
-            className={`flex-1 h-11 px-3 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+            aria-pressed={isSelected}
+            onClick={handleToggleSelect}
+            className={`flex-1 h-11 px-3 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap active:scale-[0.98] ${
               isOutOfStock
                 ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
-                : cartQuantity > 0
-                ? 'bg-blue-900 text-white hover:bg-blue-800'
+                : isSelected
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                 : 'bg-slate-900 text-white hover:bg-blue-900'
             }`}
           >
-            <ShoppingBag className="w-4 h-4 shrink-0" />
-            <span>{isOutOfStock ? 'Unavailable' : cartQuantity > 0 ? 'In Order' : 'Add to Order'}</span>
+            {isSelected ? (
+              <Check className="w-4 h-4 stroke-[2.75] shrink-0" />
+            ) : (
+              <ShoppingBag className="w-4 h-4 shrink-0" />
+            )}
+            <span>
+              {isOutOfStock ? 'Unavailable' : isSelected ? 'Selected' : 'Add to Order'}
+            </span>
           </button>
         </div>
       </div>

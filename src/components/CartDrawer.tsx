@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { MessageCircle, Minus, Plus, ShoppingBag, Trash2, X } from 'lucide-react';
+import { Cable, MessageCircle, Minus, Plus, ShoppingBag, X } from 'lucide-react';
 import {
   buildWhatsAppOrderMessage,
   formatINR,
@@ -135,9 +135,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 <button
                   type="button"
                   onClick={onClearCart}
-                  className="text-xs font-medium text-rose-600 hover:text-rose-700"
+                  className="px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-colors"
                 >
-                  Clear all
+                  Clear All
                 </button>
               </div>
 
@@ -149,12 +149,18 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                   const step = product.moq >= 25 ? 5 : 1;
                   return (
                     <li key={product.id} className="p-3.5 flex gap-3">
-                      <img
-                        src={product.imageUrl}
-                        alt={product.name}
-                        referrerPolicy="no-referrer"
-                        className="w-16 h-16 rounded-lg object-cover bg-slate-100 shrink-0"
-                      />
+                      {product.imageUrl ? (
+                        <img
+                          src={product.imageUrl}
+                          alt={product.name}
+                          referrerPolicy="no-referrer"
+                          className="w-16 h-16 rounded-lg object-cover bg-slate-100 shrink-0 border border-slate-200/70"
+                        />
+                      ) : (
+                        <div className="w-16 h-16 rounded-lg bg-slate-100 border border-slate-200/70 flex items-center justify-center text-slate-400 shrink-0">
+                          <Cable className="w-6 h-6" />
+                        </div>
+                      )}
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
@@ -168,10 +174,11 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                           <button
                             type="button"
                             onClick={() => onRemoveItem(product.id)}
-                            className="p-1 text-slate-400 hover:text-rose-600 transition-colors shrink-0"
+                            className="inline-flex items-center gap-0.5 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600 hover:border-rose-200 hover:bg-rose-50 hover:text-rose-700 transition-colors shrink-0"
                             aria-label={`Remove ${product.name}`}
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <span>Remove</span>
+                            <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
 
