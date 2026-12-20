@@ -1,0 +1,293 @@
+{
+  "entities": {
+    "Category": {
+      "title": "Category",
+      "description": "Dynamic product category for H21 Cable Factory wholesale catalog.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Display name of the category."
+        },
+        "slug": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[a-z0-9\\-]+$",
+          "description": "URL-friendly lowercase slug identifier."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional short description of the category."
+        },
+        "order": {
+          "type": "number",
+          "description": "Display sort order ascending."
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "Whether the category is visible in the public storefront."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["name", "slug", "order", "visible", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Wholesale mobile data cable or accessory product listing.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "sku": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40,
+          "pattern": "^[A-Za-z0-9_\\-\\/]+$"
+        },
+        "categoryId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "price": {
+          "type": "number",
+          "description": "Base wholesale price per unit in INR."
+        },
+        "moq": {
+          "type": "number",
+          "description": "Minimum Order Quantity."
+        },
+        "unit": {
+          "type": "string",
+          "enum": ["pcs", "box", "carton"]
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "length": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "warranty": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "specs": {
+          "type": "array",
+          "description": "Up to 6 short quick spec strings."
+        },
+        "stockStatus": {
+          "type": "string",
+          "enum": ["in_stock", "low_stock", "out_of_stock"]
+        },
+        "bulkTiers": {
+          "type": "array",
+          "description": "Up to 5 bulk pricing tier objects with minQty and price."
+        },
+        "featured": {
+          "type": "boolean"
+        },
+        "order": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "name",
+        "sku",
+        "categoryId",
+        "price",
+        "moq",
+        "unit",
+        "imageUrl",
+        "stockStatus",
+        "specs",
+        "bulkTiers",
+        "featured",
+        "order",
+        "updatedAt"
+      ]
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Promotional hero carousel banner supporting desktop and mobile artwork.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "ctaText": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "ctaTarget": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "desktopImage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "mobileImage": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "order": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "desktopImage", "order", "active", "updatedAt"]
+    },
+    "BusinessSettings": {
+      "title": "BusinessSettings",
+      "description": "Editable storefront profile, contact numbers, GST note, and locked GPS location.",
+      "type": "object",
+      "properties": {
+        "businessName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "shortName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "domain": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 25
+        },
+        "whatsapp": {
+          "type": "string",
+          "maxLength": 25
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "workingHours": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "gstNote": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "latitude": {
+          "type": "number"
+        },
+        "longitude": {
+          "type": "number"
+        },
+        "mapsLink": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "autoSlideBanners": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "businessName",
+        "shortName",
+        "tagline",
+        "phone",
+        "whatsapp",
+        "autoSlideBanners",
+        "updatedAt"
+      ]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator UID allowlist entry.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/Category" },
+      "description": "Publicly readable catalog categories; writable only by verified admins."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Publicly readable wholesale product listings; writable only by verified admins."
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/Banner" },
+      "description": "Publicly readable promo carousel banners; writable only by verified admins."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/BusinessSettings" },
+      "description": "Public business profile and contact document stored at /settings/business."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Locked admin allowlist checked by security rules."
+    }
+  }
+}

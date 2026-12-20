@@ -1,0 +1,6 @@
+{
+  "name": "H21 Cable Factory",
+  "description": "Direct Factory Wholesale — Mobile Data Cables. B2B wholesale catalog PWA with dynamic categories, MOQ ordering, WhatsApp order checkout, and live GPS factory directions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

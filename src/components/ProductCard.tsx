@@ -1,0 +1,221 @@
+import React, { useEffect, useState } from 'react';
+import { Cable, Minus, Plus, ShoppingBag, ZoomIn } from 'lucide-react';
+import { formatINR, getEffectiveUnitPrice } from '../lib/catalogService';
+import { Product } from '../types/catalog';
+
+interface ProductCardProps {
+  product: Product;
+  categoryName?: string;
+  cartQuantity?: number;
+  onAddToOrder: (product: Product, qty: number) => void;
+  onUpdateCartQty: (productId: string, qty: number) => void;
+  onZoom: (product: Product) => void;
+}
+
+const STOCK_CONFIG = {
+  in_stock: { label: 'In Stock', className: 'text-emerald-700' },
+  low_stock: { label: 'Low Stock', className: 'text-amber-700' },
+  out_of_stock: { label: 'Out of Stock', className: 'text-rose-700' },
+} as const;
+
+export const ProductCard: React.FC<ProductCardProps> = ({
+  product,
+  categoryName,
+  cartQuantity = 0,
+  onAddToOrder,
+  onUpdateCartQty,
+  onZoom,
+}) => {
+  const [imgError, setImgError] = useState(false);
+  const [draftQty, setDraftQty] = useState<number>(product.moq);
+
+  useEffect(() => {
+    setDraftQty((prev) => (prev < product.moq ? product.moq : prev));
+  }, [product.moq]);
+
+  const activeQty = cartQuantity > 0 ? cartQuantity : draftQty;
+  const effectivePrice = getEffectiveUnitPrice(product, activeQty);
+  const hasDiscount = effectivePrice < product.price;
+  const stock = STOCK_CONFIG[product.stockStatus] || STOCK_CONFIG.in_stock;
+  const isOutOfStock = product.stockStatus === 'out_of_stock';
+  const step = product.moq >= 25 ? 5 : 1;
+
+  const decrease = () => {
+    const next = Math.max(product.moq, activeQty - step);
+    if (cartQuantity > 0) {
+      onUpdateCartQty(product.id, next);
+    } else {
+      setDraftQty(next);
+    }
+  };
+
+  const increase = () => {
+    const next = activeQty + step;
+    if (cartQuantity > 0) {
+      onUpdateCartQty(product.id, next);
+    } else {
+      setDraftQty(next);
+    }
+  };
+
+  const handleDirectInput = (raw: string) => {
+    const parsed = parseInt(raw, 10);
+    if (Number.isNaN(parsed)) return;
+    const clamped = Math.max(product.moq, parsed);
+    if (cartQuantity > 0) {
+      onUpdateCartQty(product.id, clamped);
+    } else {
+      setDraftQty(clamped);
+    }
+  };
+
+  return (
+    <article className="group flex flex-col bg-white rounded-xl border border-slate-200 overflow-hidden transition-all duration-200 hover:border-slate-300 hover:shadow-md">
+      {/* Image area (tap/click to zoom) */}
+      <button
+        type="button"
+        onClick={() => onZoom(product)}
+        className="relative aspect-[4/3] w-full bg-slate-100 overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-900"
+        aria-label={`View details and zoom ${product.name}`}
+      >
+        {!imgError && product.imageUrl ? (
+          <img
+            src={product.imageUrl}
+            alt={product.name}
+            referrerPolicy="no-referrer"
+            onError={() => setImgError(true)}
+            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            loading="lazy"
+          />
+        ) : (
+          <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-100 to-slate-200 text-slate-400 p-4">
+            <Cable className="w-10 h-10 mb-2" />
+            <span className="font-mono text-xs text-slate-500">{product.sku}</span>
+          </div>
+        )}
+        <span className="absolute bottom-2.5 right-2.5 w-8 h-8 rounded-lg bg-white/90 text-slate-700 flex items-center justify-center shadow-xs opacity-90 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+          <ZoomIn className="w-4 h-4" />
+        </span>
+      </button>
+
+      {/* Card Body */}
+      <div className="flex flex-col flex-1 p-4">
+        {/* Quiet unboxed kicker line */}
+        <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+          <span className="font-mono font-medium text-slate-600 truncate">{product.sku}</span>
+          <span className={`font-semibold whitespace-nowrap shrink-0 ${stock.className}`}>
+            {stock.label}
+          </span>
+        </div>
+
+        {/* Title */}
+        <h3 className="mt-1.5 text-[15px] sm:text-base font-bold text-slate-900 leading-snug line-clamp-2">
+          <button
+            type="button"
+            onClick={() => onZoom(product)}
+            className="text-left hover:text-blue-900 transition-colors"
+          >
+            {product.name}
+          </button>
+        </h3>
+
+        {/* Quick Specs as clean inline metadata */}
+        {product.specs.length > 0 && (
+          <p className="mt-1.5 text-xs text-slate-500 leading-relaxed line-clamp-2">
+            {categoryName ? `${categoryName} · ` : ''}
+            {product.specs.join(' · ')}
+          </p>
+        )}
+
+        {/* Price + MOQ highlight */}
+        <div className="mt-auto pt-3.5 flex items-end justify-between gap-2 border-t border-slate-100">
+          <div>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-xl font-extrabold text-slate-900 font-mono tabular-nums tracking-tight">
+                {formatINR(effectivePrice)}
+              </span>
+              <span className="text-xs font-medium text-slate-500">/ {product.unit.replace(/s$/, '')}</span>
+              {hasDiscount && (
+                <span className="text-xs text-slate-400 line-through font-mono tabular-nums">
+                  {formatINR(product.price)}
+                </span>
+              )}
+            </div>
+            {product.bulkTiers && product.bulkTiers.length > 0 && (
+              <p className="text-[11px] font-medium text-emerald-700 mt-0.5 tabular-nums">
+                Bulk: {product.bulkTiers[product.bulkTiers.length - 1].minQty}+ @{' '}
+                {formatINR(product.bulkTiers[product.bulkTiers.length - 1].price)}
+              </p>
+            )}
+          </div>
+
+          <div className="text-right shrink-0">
+            <span className="inline-block px-2 py-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200/80 text-[11px] font-bold whitespace-nowrap tabular-nums">
+              Min. {product.moq} {product.unit}
+            </span>
+          </div>
+        </div>
+
+        {/* Quantity Stepper + Add to Order CTA */}
+        <div className="mt-3 flex items-center gap-2">
+          <div
+            className={`flex items-center border rounded-lg h-11 shrink-0 ${
+              isOutOfStock ? 'border-slate-200 bg-slate-50 opacity-60' : 'border-slate-300 bg-white'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={decrease}
+              disabled={isOutOfStock || activeQty <= product.moq}
+              className="w-9 h-full flex items-center justify-center text-slate-600 hover:text-slate-900 disabled:text-slate-300 disabled:cursor-not-allowed transition-colors"
+              aria-label="Decrease quantity"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+            <input
+              type="number"
+              min={product.moq}
+              value={activeQty}
+              disabled={isOutOfStock}
+              onChange={(e) => handleDirectInput(e.target.value)}
+              onBlur={(e) => {
+                const parsed = parseInt(e.target.value, 10);
+                if (Number.isNaN(parsed) || parsed < product.moq) {
+                  if (cartQuantity > 0) onUpdateCartQty(product.id, product.moq);
+                  else setDraftQty(product.moq);
+                }
+              }}
+              className="w-11 text-center font-mono text-sm font-bold text-slate-900 tabular-nums focus:outline-none bg-transparent [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+              aria-label="Order quantity"
+            />
+            <button
+              type="button"
+              onClick={increase}
+              disabled={isOutOfStock}
+              className="w-9 h-full flex items-center justify-center text-slate-600 hover:text-slate-900 disabled:text-slate-300 disabled:cursor-not-allowed transition-colors"
+              aria-label="Increase quantity"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={isOutOfStock}
+            onClick={() => onAddToOrder(product, activeQty)}
+            className={`flex-1 h-11 px-3 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
+              isOutOfStock
+                ? 'bg-slate-100 text-slate-400 cursor-not-allowed'
+                : cartQuantity > 0
+                ? 'bg-blue-900 text-white hover:bg-blue-800'
+                : 'bg-slate-900 text-white hover:bg-blue-900'
+            }`}
+          >
+            <ShoppingBag className="w-4 h-4 shrink-0" />
+            <span>{isOutOfStock ? 'Unavailable' : cartQuantity > 0 ? 'In Order' : 'Add to Order'}</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+};

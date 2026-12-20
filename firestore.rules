@@ -1,0 +1,176 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default-deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email_verified == true && request.auth.token.email == 'rjmathematician0007@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidCategory(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.slug is string && data.slug.size() >= 1 && data.slug.size() <= 60 && data.slug.matches('^[a-z0-9\\-]+$') &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 160)) &&
+        data.order is number && data.order >= 0 && data.order <= 9999 &&
+        data.visible is bool &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidProduct(data) {
+      return data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+        data.sku is string && data.sku.size() >= 2 && data.sku.size() <= 40 && data.sku.matches('^[A-Za-z0-9_\\-\\/]+$') &&
+        data.categoryId is string && isValidId(data.categoryId) &&
+        data.price is number && data.price >= 0 && data.price <= 1000000 &&
+        data.moq is number && data.moq >= 1 && data.moq <= 100000 &&
+        data.unit in ['pcs', 'box', 'carton'] &&
+        data.imageUrl is string && data.imageUrl.size() <= 1000 &&
+        (!('length' in data) || (data.length is string && data.length.size() <= 40)) &&
+        (!('warranty' in data) || (data.warranty is string && data.warranty.size() <= 60)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 800)) &&
+        data.specs is list && data.specs.size() <= 6 && (data.specs.size() == 0 || (data.specs[0] is string && data.specs[0].size() <= 60)) &&
+        data.stockStatus in ['in_stock', 'low_stock', 'out_of_stock'] &&
+        data.bulkTiers is list && data.bulkTiers.size() <= 5 && (
+          data.bulkTiers.size() == 0 ||
+          (data.bulkTiers[0] is map &&
+            data.bulkTiers[0].minQty is number && data.bulkTiers[0].minQty >= 1 &&
+            data.bulkTiers[0].price is number && data.bulkTiers[0].price >= 0)
+        ) &&
+        data.featured is bool &&
+        data.order is number && data.order >= 0 && data.order <= 9999 &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidBanner(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 200)) &&
+        (!('ctaText' in data) || (data.ctaText is string && data.ctaText.size() <= 40)) &&
+        (!('ctaTarget' in data) || (data.ctaTarget is string && data.ctaTarget.size() <= 120)) &&
+        data.desktopImage is string && data.desktopImage.size() >= 1 && data.desktopImage.size() <= 1000 &&
+        (!('mobileImage' in data) || (data.mobileImage is string && data.mobileImage.size() <= 1000)) &&
+        data.order is number && data.order >= 0 && data.order <= 99 &&
+        data.active is bool &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidBusinessSettings(data) {
+      return data.businessName is string && data.businessName.size() >= 1 && data.businessName.size() <= 100 &&
+        data.shortName is string && data.shortName.size() >= 1 && data.shortName.size() <= 30 &&
+        data.tagline is string && data.tagline.size() <= 120 &&
+        (!('domain' in data) || (data.domain is string && data.domain.size() <= 60)) &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80)) &&
+        (!('description' in data) || (data.description is string && data.description.size() <= 800)) &&
+        data.phone is string && data.phone.size() <= 25 &&
+        data.whatsapp is string && data.whatsapp.size() <= 25 &&
+        (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+        (!('workingHours' in data) || (data.workingHours is string && data.workingHours.size() <= 120)) &&
+        (!('gstNote' in data) || (data.gstNote is string && data.gstNote.size() <= 160)) &&
+        (!('latitude' in data) || (data.latitude is number && data.latitude >= -90 && data.latitude <= 90)) &&
+        (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
+        (!('mapsLink' in data) || (data.mapsLink is string && data.mapsLink.size() <= 500)) &&
+        data.autoSlideBanners is bool &&
+        data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    // Startup connectivity test doc (read-only)
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    // Admin allowlist: locked against client writes and enumeration
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list, create, update, delete: if false;
+    }
+
+    // Public catalog categories (managed by admin)
+    match /categories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(categoryId) &&
+        incoming().keys().hasAll(['name', 'slug', 'order', 'visible', 'updatedAt']) &&
+        incoming().keys().hasOnly(['name', 'slug', 'description', 'order', 'visible', 'updatedAt']) &&
+        isValidCategory(incoming());
+      allow update: if isAdmin() &&
+        isValidId(categoryId) &&
+        isValidCategory(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'slug', 'description', 'order', 'visible', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // Public catalog products (managed by admin, must reference existing category)
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(productId) &&
+        incoming().keys().hasAll(['name', 'sku', 'categoryId', 'price', 'moq', 'unit', 'imageUrl', 'specs', 'stockStatus', 'bulkTiers', 'featured', 'order', 'updatedAt']) &&
+        incoming().keys().hasOnly(['name', 'sku', 'categoryId', 'price', 'moq', 'unit', 'imageUrl', 'length', 'warranty', 'description', 'specs', 'stockStatus', 'bulkTiers', 'featured', 'order', 'updatedAt']) &&
+        isValidProduct(incoming()) &&
+        exists(/databases/$(database)/documents/categories/$(incoming().categoryId));
+      allow update: if isAdmin() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'sku', 'categoryId', 'price', 'moq', 'unit', 'imageUrl', 'length', 'warranty', 'description', 'specs', 'stockStatus', 'bulkTiers', 'featured', 'order', 'updatedAt']) &&
+        exists(/databases/$(database)/documents/categories/$(incoming().categoryId));
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // Public promotional hero banners (managed by admin)
+    match /banners/{bannerId} {
+      allow get: if isValidId(bannerId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(bannerId) &&
+        incoming().keys().hasAll(['title', 'desktopImage', 'order', 'active', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'subtitle', 'ctaText', 'ctaTarget', 'desktopImage', 'mobileImage', 'order', 'active', 'updatedAt']) &&
+        isValidBanner(incoming());
+      allow update: if isAdmin() &&
+        isValidId(bannerId) &&
+        isValidBanner(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'ctaText', 'ctaTarget', 'desktopImage', 'mobileImage', 'order', 'active', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(bannerId);
+    }
+
+    // Storefront business profile, contact numbers & GPS location
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'business';
+      allow list: if false;
+      allow create: if isAdmin() &&
+        isValidId(settingId) && settingId == 'business' &&
+        incoming().keys().hasAll(['businessName', 'shortName', 'tagline', 'phone', 'whatsapp', 'autoSlideBanners', 'updatedAt']) &&
+        incoming().keys().hasOnly(['businessName', 'shortName', 'tagline', 'domain', 'ownerName', 'description', 'phone', 'whatsapp', 'address', 'workingHours', 'gstNote', 'latitude', 'longitude', 'mapsLink', 'autoSlideBanners', 'updatedAt']) &&
+        isValidBusinessSettings(incoming());
+      allow update: if isAdmin() &&
+        isValidId(settingId) && settingId == 'business' &&
+        isValidBusinessSettings(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'shortName', 'tagline', 'domain', 'ownerName', 'description', 'phone', 'whatsapp', 'address', 'workingHours', 'gstNote', 'latitude', 'longitude', 'mapsLink', 'autoSlideBanners', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}
