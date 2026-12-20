@@ -42,7 +42,11 @@ export interface Banner {
   subtitle?: string;
   ctaText?: string;
   ctaTarget?: string;
-  desktopImage: string;
+  desktopImageUrl: string;
+  mobileImageUrl?: string;
+  /** @deprecated Legacy alias supported when reading older Firestore documents */
+  desktopImage?: string;
+  /** @deprecated Legacy alias supported when reading older Firestore documents */
   mobileImage?: string;
   order: number;
   active: boolean;
@@ -65,6 +69,7 @@ export interface BusinessSettings {
   longitude?: number;
   mapsLink?: string;
   autoSlideBanners: boolean;
+  bannerIntervalSeconds?: number;
   updatedAt?: unknown;
 }
 
@@ -116,5 +121,3 @@ export const PATTERNS = {
   SLUG: /^[a-z0-9\-]+$/,
   SKU: /^[A-Za-z0-9_\-\/]+$/,
 } as const;
-
-export const ADMIN_OWNER_EMAIL = 'rjmathematician0007@gmail.com';

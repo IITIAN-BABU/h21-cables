@@ -150,12 +150,12 @@
           "type": "string",
           "maxLength": 120
         },
-        "desktopImage": {
+        "desktopImageUrl": {
           "type": "string",
           "minLength": 1,
           "maxLength": 1000
         },
-        "mobileImage": {
+        "mobileImageUrl": {
           "type": "string",
           "maxLength": 1000
         },
@@ -170,7 +170,7 @@
           "format": "date-time"
         }
       },
-      "required": ["title", "desktopImage", "order", "active", "updatedAt"]
+      "required": ["title", "desktopImageUrl", "order", "active", "updatedAt"]
     },
     "BusinessSettings": {
       "title": "BusinessSettings",
@@ -235,6 +235,10 @@
         },
         "autoSlideBanners": {
           "type": "boolean"
+        },
+        "bannerIntervalSeconds": {
+          "type": "number",
+          "description": "Auto-slide interval between 3 and 10 seconds (default 4)."
         },
         "updatedAt": {
           "type": "string",

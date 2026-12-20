@@ -17,6 +17,7 @@ export const DEFAULT_BUSINESS_SETTINGS: BusinessSettings = {
   longitude: 77.2732,
   mapsLink: '',
   autoSlideBanners: true,
+  bannerIntervalSeconds: 4,
 };
 
 export const DEFAULT_CATEGORIES: Category[] = [
@@ -160,8 +161,8 @@ export const DEFAULT_BANNERS: Banner[] = [
     subtitle: 'Cut out middlemen. Factory-tested Type-C, V8, Lightning-compatible, and 100W braided cables starting from ₹18/pc in bulk.',
     ctaText: 'Browse Catalog',
     ctaTarget: '#catalog',
-    desktopImage: '/src/assets/images/hero_cable_factory_1797785088466.jpg',
-    mobileImage: '/src/assets/images/hero_cable_factory_1797785088466.jpg',
+    desktopImageUrl: '/src/assets/images/hero_cable_factory_1797785088466.jpg',
+    mobileImageUrl: '/src/assets/images/hero_cable_factory_1797785088466.jpg',
     order: 1,
     active: true,
   },
@@ -171,8 +172,8 @@ export const DEFAULT_BANNERS: Banner[] = [
     subtitle: 'Tiered pricing for mobile retailers and regional distributors. Low MOQs starting at 20 pcs with direct WhatsApp ordering.',
     ctaText: 'View Bulk Rates',
     ctaTarget: '#catalog',
-    desktopImage: '/src/assets/images/hero_bulk_offers_1797785089158.jpg',
-    mobileImage: '/src/assets/images/hero_bulk_offers_1797785089158.jpg',
+    desktopImageUrl: '/src/assets/images/hero_bulk_offers_1797785089158.jpg',
+    mobileImageUrl: '/src/assets/images/hero_bulk_offers_1797785089158.jpg',
     order: 2,
     active: true,
   },

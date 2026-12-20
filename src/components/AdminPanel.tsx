@@ -38,6 +38,7 @@ interface AdminPanelProps {
   authReady: boolean;
   isAuthorizedAdmin: boolean;
   isCloudSeeded: boolean;
+  cloudPermissionIssue?: boolean;
   categories: Category[];
   products: Product[];
   banners: Banner[];
@@ -71,6 +72,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   authReady,
   isAuthorizedAdmin,
   isCloudSeeded,
+  cloudPermissionIssue = false,
   categories,
   products,
   banners,
@@ -315,6 +317,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           Sign Out
         </button>
       </div>
+
+      {/* Firestore rules permission notice */}
+      {cloudPermissionIssue && (
+        <div className="mt-6 bg-rose-50 border border-rose-200 rounded-xl p-4 text-xs text-rose-900 leading-relaxed">
+          <strong className="font-bold">Firestore Rules Setup Needed:</strong> Your{' '}
+          <span className="font-mono font-semibold">h21-cables</span> database denied catalog read access. Publish{' '}
+          <span className="font-mono font-semibold">firestore.rules</span> inside Firebase Console &rarr; Firestore Database &rarr; Rules, then reload.
+        </div>
+      )}
 
       {/* One-time starter cloud seed banner */}
       {!isCloudSeeded && (

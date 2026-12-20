@@ -1,6 +1,21 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, Pencil, Plus, Save, Trash2, Upload, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
+  Eye,
+  EyeOff,
+  Monitor,
+  Pencil,
+  Plus,
+  Save,
+  Smartphone,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
+import {
+  getBannerDesktopImage,
+  getBannerMobileImage,
   removeBanner,
   sanitizeId,
   saveBanner,
@@ -25,6 +40,13 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
   const [editing, setEditing] = useState<Banner | null>(null);
   const [saving, setSaving] = useState(false);
   const [uploadingField, setUploadingField] = useState<'desktop' | 'mobile' | null>(null);
+  const [intervalInput, setIntervalInput] = useState<string>(
+    String(settings.bannerIntervalSeconds ?? 4)
+  );
+
+  useEffect(() => {
+    setIntervalInput(String(settings.bannerIntervalSeconds ?? 4));
+  }, [settings.bannerIntervalSeconds]);
 
   const sorted = [...banners].sort((a, b) => a.order - b.order);
 
@@ -39,10 +61,18 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
       subtitle: '',
       ctaText: 'Browse Catalog',
       ctaTarget: '#catalog',
-      desktopImage: '',
-      mobileImage: '',
+      desktopImageUrl: '',
+      mobileImageUrl: '',
       order: sorted.length + 1,
       active: true,
+    });
+  };
+
+  const openEdit = (banner: Banner) => {
+    setEditing({
+      ...banner,
+      desktopImageUrl: banner.desktopImageUrl || banner.desktopImage || '',
+      mobileImageUrl: banner.mobileImageUrl || banner.mobileImage || '',
     });
   };
 
@@ -54,14 +84,19 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
         prev
           ? {
               ...prev,
-              desktopImage: target === 'desktop' ? url : prev.desktopImage,
-              mobileImage: target === 'mobile' ? url : prev.mobileImage,
+              desktopImageUrl: target === 'desktop' ? url : prev.desktopImageUrl,
+              mobileImageUrl: target === 'mobile' ? url : prev.mobileImageUrl,
             }
           : null
       );
-      onNotify('Banner image uploaded.');
+      onNotify(
+        target === 'desktop' ? 'Desktop banner image uploaded.' : 'Mobile banner image uploaded.'
+      );
     } catch {
-      onNotify('Upload failed. Ensure Firebase Storage is enabled, or paste an image URL.', 'error');
+      onNotify(
+        'Upload failed. Ensure Firebase Storage is enabled in h21-cables, or paste a direct image URL.',
+        'error'
+      );
     } finally {
       setUploadingField(null);
     }
@@ -70,15 +105,26 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
-    if (!editing.title.trim() || !editing.desktopImage.trim()) {
-      onNotify('Title and Desktop Image are required.', 'error');
+    const desktopUrl = (editing.desktopImageUrl || '').trim();
+    const mobileUrl = (editing.mobileImageUrl || '').trim();
+    if (!editing.title.trim()) {
+      onNotify('Banner headline is required.', 'error');
+      return;
+    }
+    if (!desktopUrl && !mobileUrl) {
+      onNotify('Please provide at least a Desktop or Mobile image URL.', 'error');
       return;
     }
 
     setSaving(true);
     try {
       const id = editing.id || sanitizeId('banner', editing.title);
-      await saveBanner({ ...editing, id });
+      await saveBanner({
+        ...editing,
+        id,
+        desktopImageUrl: desktopUrl || mobileUrl,
+        mobileImageUrl: mobileUrl || undefined,
+      });
       onNotify(editing.id ? 'Banner updated.' : 'Banner added.');
       setEditing(null);
     } catch {
@@ -88,16 +134,69 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
     }
   };
 
-  const toggleAutoSlide = async () => {
+  const handleToggleAutoSlide = async () => {
     setSaving(true);
     try {
       await saveBusinessSettings({
         ...settings,
         autoSlideBanners: !settings.autoSlideBanners,
+        bannerIntervalSeconds: settings.bannerIntervalSeconds ?? 4,
       });
-      onNotify(settings.autoSlideBanners ? 'Auto-slide paused.' : 'Auto-slide enabled.');
+      onNotify(settings.autoSlideBanners ? 'Auto-slide disabled.' : 'Auto-slide enabled.');
     } catch {
       onNotify('Failed to update auto-slide setting.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveInterval = async () => {
+    const parsed = Math.round(Number(intervalInput));
+    if (!Number.isFinite(parsed) || parsed < 3 || parsed > 10) {
+      onNotify('Slide interval must be between 3 and 10 seconds.', 'error');
+      setIntervalInput(String(settings.bannerIntervalSeconds ?? 4));
+      return;
+    }
+    if (parsed === (settings.bannerIntervalSeconds ?? 4)) return;
+
+    setSaving(true);
+    try {
+      await saveBusinessSettings({
+        ...settings,
+        bannerIntervalSeconds: parsed,
+      });
+      onNotify(`Slide interval saved (${parsed} seconds).`);
+    } catch {
+      onNotify('Failed to save slide interval.', 'error');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleMove = async (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= sorted.length) return;
+    const current = sorted[idx];
+    const swap = sorted[target];
+    setSaving(true);
+    try {
+      await Promise.all([
+        saveBanner({
+          ...current,
+          desktopImageUrl: getBannerDesktopImage(current),
+          mobileImageUrl: current.mobileImageUrl || current.mobileImage,
+          order: swap.order === current.order ? target + 1 : swap.order,
+        }),
+        saveBanner({
+          ...swap,
+          desktopImageUrl: getBannerDesktopImage(swap),
+          mobileImageUrl: swap.mobileImageUrl || swap.mobileImage,
+          order: swap.order === current.order ? idx + 1 : current.order,
+        }),
+      ]);
+      onNotify('Banner order updated.');
+    } catch {
+      onNotify('Failed to reorder banners.', 'error');
     } finally {
       setSaving(false);
     }
@@ -106,7 +205,12 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
   const toggleActive = async (banner: Banner) => {
     setSaving(true);
     try {
-      await saveBanner({ ...banner, active: !banner.active });
+      await saveBanner({
+        ...banner,
+        desktopImageUrl: getBannerDesktopImage(banner),
+        mobileImageUrl: banner.mobileImageUrl || banner.mobileImage,
+        active: !banner.active,
+      });
       onNotify(banner.active ? 'Banner hidden.' : 'Banner activated.');
     } catch {
       onNotify('Failed to update banner status.', 'error');
@@ -127,52 +231,104 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
     }
   };
 
+  const previewDesktopSrc = editing ? getBannerDesktopImage(editing) : '';
+  const previewMobileSrc = editing ? getBannerMobileImage(editing) : '';
+
   return (
     <div className="space-y-6">
+      {/* Header + Add CTA */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold text-slate-900">Hero Promotional Banners</h2>
           <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-            Manage up to {LIMITS.BANNER_COUNT_MAX} swipeable slides ({sorted.length}/{LIMITS.BANNER_COUNT_MAX} used).
+            Manage up to {LIMITS.BANNER_COUNT_MAX} swipeable slides ({sorted.length}/
+            {LIMITS.BANNER_COUNT_MAX} used).
           </p>
         </div>
 
-        <div className="flex items-center gap-3 shrink-0">
-          <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+        <button
+          type="button"
+          onClick={startNew}
+          disabled={!isCloudReady || sorted.length >= LIMITS.BANNER_COUNT_MAX}
+          className="inline-flex items-center justify-center gap-1.5 px-4 h-10 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-blue-900 disabled:bg-slate-300 transition-colors whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-4 h-4" />
+          Add Banner
+        </button>
+      </div>
+
+      {/* Ratio Guide & Global Auto-Slide Engine Controls */}
+      <div className="grid lg:grid-cols-12 gap-4 items-stretch">
+        <div className="lg:col-span-7 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3.5 flex flex-col justify-center">
+          <p className="text-[11px] font-bold text-amber-900">Recommended Banner Ratios</p>
+          <p className="mt-0.5 text-xs font-semibold text-amber-950 font-mono">
+            Desktop: 1600x900 (16:9) | Mobile: 1080x608 (16:9) or 4:3
+          </p>
+        </div>
+
+        <div className="lg:col-span-5 rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 flex flex-wrap items-center justify-between gap-4">
+          <label className="flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer select-none whitespace-nowrap">
             <input
               type="checkbox"
               disabled={!isCloudReady || saving}
               checked={settings.autoSlideBanners}
-              onChange={toggleAutoSlide}
+              onChange={handleToggleAutoSlide}
               className="w-4 h-4 accent-blue-900 rounded"
             />
-            Auto-slide
+            <span>Auto-Slide Enabled</span>
           </label>
-          <button
-            type="button"
-            onClick={startNew}
-            disabled={!isCloudReady || sorted.length >= LIMITS.BANNER_COUNT_MAX}
-            className="inline-flex items-center gap-1.5 px-4 h-10 rounded-lg bg-slate-900 text-white text-xs font-bold hover:bg-blue-900 disabled:bg-slate-300 transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            Add Banner
-          </button>
+
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="banner-interval-input"
+              className="text-xs font-semibold text-slate-600 whitespace-nowrap"
+            >
+              Slide Interval (s)
+            </label>
+            <input
+              id="banner-interval-input"
+              type="number"
+              min={3}
+              max={10}
+              step={1}
+              disabled={!isCloudReady || saving}
+              value={intervalInput}
+              onChange={(e) => setIntervalInput(e.target.value)}
+              onBlur={() => void handleSaveInterval()}
+              className="w-16 h-9 px-2.5 rounded-lg border border-slate-300 bg-white font-mono text-xs font-bold text-slate-900 text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-900"
+            />
+            <button
+              type="button"
+              disabled={!isCloudReady || saving}
+              onClick={() => void handleSaveInterval()}
+              className="h-9 px-3 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-blue-900 disabled:bg-slate-300 transition-colors whitespace-nowrap"
+            >
+              Save
+            </button>
+          </div>
         </div>
       </div>
 
+      {/* Editor Form with Live Side-by-Side Desktop & Mobile Preview */}
       {editing && (
         <form
           onSubmit={handleSave}
-          className="bg-slate-50 border border-slate-300 rounded-xl p-5 space-y-4"
+          className="bg-slate-50 border border-slate-300 rounded-xl p-5 space-y-5"
         >
           <div className="flex items-center justify-between">
-            <h3 className="text-sm font-bold text-slate-900">
-              {editing.id ? 'Edit Banner' : 'New Promotional Banner'}
-            </h3>
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                {editing.id ? 'Edit Promotional Banner' : 'New Promotional Banner'}
+              </h3>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Desktop: 1600x900 (16:9) | Mobile: 1080x608 (16:9) or 4:3
+              </p>
+            </div>
             <button
               type="button"
               onClick={() => setEditing(null)}
-              className="p-1 text-slate-400 hover:text-slate-700"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60"
+              aria-label="Cancel editing banner"
             >
               <X className="w-4 h-4" />
             </button>
@@ -210,16 +366,15 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Desktop Image URL *
+                Desktop Image URL (1600×900 / 16:9) *
               </label>
               <div className="flex gap-2">
                 <input
                   type="text"
-                  required
                   maxLength={LIMITS.PRODUCT_IMAGE_MAX}
-                  value={editing.desktopImage}
-                  onChange={(e) => setEditing({ ...editing, desktopImage: e.target.value })}
-                  placeholder="https://... or upload"
+                  value={editing.desktopImageUrl}
+                  onChange={(e) => setEditing({ ...editing, desktopImageUrl: e.target.value })}
+                  placeholder="https://... or upload 16:9 banner"
                   className="flex-1 h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
                 />
                 <label className="inline-flex items-center justify-center px-3 h-10 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0">
@@ -242,15 +397,15 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Mobile Image URL (optional)
+                Mobile Image URL (1080×608 or 4:3)
               </label>
               <div className="flex gap-2">
                 <input
                   type="text"
                   maxLength={LIMITS.PRODUCT_IMAGE_MAX}
-                  value={editing.mobileImage || ''}
-                  onChange={(e) => setEditing({ ...editing, mobileImage: e.target.value })}
-                  placeholder="Same as desktop if blank"
+                  value={editing.mobileImageUrl || ''}
+                  onChange={(e) => setEditing({ ...editing, mobileImageUrl: e.target.value })}
+                  placeholder="Falls back to desktop image if blank"
                   className="flex-1 h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
                 />
                 <label className="inline-flex items-center justify-center px-3 h-10 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0">
@@ -311,6 +466,88 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
             </div>
           </div>
 
+          {/* Live Side-by-Side Desktop & Mobile Preview */}
+          <div className="pt-3 border-t border-slate-200 space-y-3">
+            <h4 className="text-xs font-bold text-slate-700">Live Side-by-Side Preview</h4>
+            <div className="grid lg:grid-cols-12 gap-4 items-start">
+              {/* Desktop 16:9 Preview */}
+              <div className="lg:col-span-8 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                  <Monitor className="w-3.5 h-3.5" />
+                  <span>Desktop Preview (16:9)</span>
+                </div>
+                <div className="relative aspect-[16/9] w-full rounded-xl overflow-hidden bg-slate-900 border border-slate-300">
+                  {previewDesktopSrc ? (
+                    <img
+                      src={previewDesktopSrc}
+                      alt="Desktop banner preview"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-center"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-xs text-slate-400">
+                      Add a Desktop image URL to preview
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/55 to-slate-950/15" />
+                  <div className="absolute inset-0 p-5 flex flex-col justify-center max-w-md">
+                    <p className="text-lg font-extrabold text-white leading-tight line-clamp-2">
+                      {editing.title || 'Your Banner Headline'}
+                    </p>
+                    {editing.subtitle && (
+                      <p className="mt-1.5 text-[11px] text-slate-200 line-clamp-2">
+                        {editing.subtitle}
+                      </p>
+                    )}
+                    {editing.ctaText && (
+                      <span className="mt-3 self-start px-3 py-1.5 rounded-md bg-white text-slate-900 text-[11px] font-bold">
+                        {editing.ctaText}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Mobile 4:3 Preview */}
+              <div className="lg:col-span-4 space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-600">
+                  <Smartphone className="w-3.5 h-3.5" />
+                  <span>Mobile Preview (4:3)</span>
+                </div>
+                <div className="relative aspect-[4/3] w-full max-w-[300px] rounded-xl overflow-hidden bg-slate-900 border border-slate-300">
+                  {previewMobileSrc ? (
+                    <img
+                      src={previewMobileSrc}
+                      alt="Mobile banner preview"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-center"
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center text-xs text-slate-400 px-4 text-center">
+                      Add Mobile or Desktop image URL
+                    </div>
+                  )}
+                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/35 to-transparent" />
+                  <div className="absolute inset-0 p-4 flex flex-col justify-end">
+                    <p className="text-sm font-extrabold text-white leading-snug line-clamp-2">
+                      {editing.title || 'Your Banner Headline'}
+                    </p>
+                    {editing.subtitle && (
+                      <p className="mt-1 text-[10px] text-slate-200 line-clamp-2">
+                        {editing.subtitle}
+                      </p>
+                    )}
+                    {editing.ctaText && (
+                      <span className="mt-2 self-start px-2.5 py-1 rounded-md bg-white text-slate-900 text-[10px] font-bold">
+                        {editing.ctaText}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -331,62 +568,99 @@ export const AdminBannersTab: React.FC<AdminBannersTabProps> = ({
         </form>
       )}
 
+      {/* Existing Banners Grid */}
       <div className="grid sm:grid-cols-2 gap-4">
-        {sorted.map((banner) => (
-          <div
-            key={banner.id}
-            className="border border-slate-200 rounded-xl overflow-hidden bg-white flex flex-col"
-          >
-            <div className="relative aspect-[16/9] bg-slate-900">
-              <img
-                src={banner.desktopImage}
-                alt={banner.title}
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover opacity-85"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/80 via-slate-950/20 to-transparent p-4 flex flex-col justify-end">
-                <p className="text-sm font-bold text-white line-clamp-1">{banner.title}</p>
-                {banner.subtitle && (
-                  <p className="text-xs text-slate-200 line-clamp-1 mt-0.5">{banner.subtitle}</p>
+        {sorted.map((banner, idx) => {
+          const thumbSrc = getBannerDesktopImage(banner);
+          const hasSeparateMobile = Boolean(
+            (banner.mobileImageUrl && banner.mobileImageUrl !== banner.desktopImageUrl) ||
+              (banner.mobileImage && banner.mobileImage !== banner.desktopImage)
+          );
+          return (
+            <div
+              key={banner.id}
+              className="border border-slate-200 rounded-xl overflow-hidden bg-white flex flex-col"
+            >
+              <div className="relative aspect-[16/9] bg-slate-900">
+                {thumbSrc && (
+                  <img
+                    src={thumbSrc}
+                    alt={banner.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover object-center opacity-85"
+                  />
                 )}
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-slate-950/25 to-transparent p-4 flex flex-col justify-end">
+                  <p className="text-sm font-bold text-white line-clamp-1">{banner.title}</p>
+                  {banner.subtitle && (
+                    <p className="text-xs text-slate-200 line-clamp-1 mt-0.5">{banner.subtitle}</p>
+                  )}
+                </div>
+              </div>
+              <div className="p-3 flex items-center justify-between gap-2 bg-slate-50 border-t border-slate-100">
+                <div className="min-w-0">
+                  <span
+                    className={`block text-xs font-semibold ${
+                      banner.active ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
+                  >
+                    Slide #{idx + 1} · {banner.active ? 'Active' : 'Hidden'}
+                  </span>
+                  <span className="block text-[11px] text-slate-500">
+                    {hasSeparateMobile ? 'Custom desktop + mobile art' : 'Shared desktop/mobile art'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    disabled={!isCloudReady || saving || idx === 0}
+                    onClick={() => handleMove(idx, -1)}
+                    className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-35 flex items-center justify-center"
+                    title="Move up"
+                  >
+                    <ArrowUp className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isCloudReady || saving || idx === sorted.length - 1}
+                    onClick={() => handleMove(idx, 1)}
+                    className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 disabled:opacity-35 flex items-center justify-center"
+                    title="Move down"
+                  >
+                    <ArrowDown className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isCloudReady || saving}
+                    onClick={() => toggleActive(banner)}
+                    className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 flex items-center justify-center"
+                    title={banner.active ? 'Hide' : 'Show'}
+                  >
+                    {banner.active ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isCloudReady}
+                    onClick={() => openEdit(banner)}
+                    className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-blue-900 hover:bg-blue-50 flex items-center justify-center"
+                    title="Edit"
+                  >
+                    <Pencil className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isCloudReady || saving}
+                    onClick={() => handleDelete(banner)}
+                    className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-rose-600 hover:bg-rose-50 flex items-center justify-center"
+                    title="Delete"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
             </div>
-            <div className="p-3 flex items-center justify-between gap-2 bg-slate-50 border-t border-slate-100">
-              <span className={`text-xs font-semibold ${banner.active ? 'text-emerald-700' : 'text-amber-700'}`}>
-                Slide #{banner.order} · {banner.active ? 'Active' : 'Hidden'}
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={!isCloudReady || saving}
-                  onClick={() => toggleActive(banner)}
-                  className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 flex items-center justify-center"
-                  title={banner.active ? 'Hide' : 'Show'}
-                >
-                  {banner.active ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                </button>
-                <button
-                  type="button"
-                  disabled={!isCloudReady}
-                  onClick={() => setEditing(banner)}
-                  className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-blue-900 hover:bg-blue-50 flex items-center justify-center"
-                  title="Edit"
-                >
-                  <Pencil className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  disabled={!isCloudReady || saving}
-                  onClick={() => handleDelete(banner)}
-                  className="w-8 h-8 rounded-lg border border-slate-200 bg-white text-rose-600 hover:bg-rose-50 flex items-center justify-center"
-                  title="Delete"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

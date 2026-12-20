@@ -197,10 +197,36 @@ function buildProductPayload(prod: Omit<Product, 'id' | 'updatedAt'>) {
   return payload;
 }
 
+export function getBannerDesktopImage(banner: Partial<Banner>): string {
+  return (
+    banner.desktopImageUrl?.trim() ||
+    banner.desktopImage?.trim() ||
+    banner.mobileImageUrl?.trim() ||
+    banner.mobileImage?.trim() ||
+    ''
+  );
+}
+
+export function getBannerMobileImage(banner: Partial<Banner>): string {
+  return (
+    banner.mobileImageUrl?.trim() ||
+    banner.mobileImage?.trim() ||
+    banner.desktopImageUrl?.trim() ||
+    banner.desktopImage?.trim() ||
+    ''
+  );
+}
+
 function buildBannerPayload(banner: Omit<Banner, 'id' | 'updatedAt'>) {
+  const desktop = clamp(
+    banner.desktopImageUrl || banner.desktopImage || banner.mobileImageUrl || banner.mobileImage,
+    LIMITS.PRODUCT_IMAGE_MAX
+  );
+  const mobile = clamp(banner.mobileImageUrl || banner.mobileImage, LIMITS.PRODUCT_IMAGE_MAX);
+
   const payload: Record<string, unknown> = {
     title: clamp(banner.title, LIMITS.BANNER_TITLE_MAX),
-    desktopImage: clamp(banner.desktopImage, LIMITS.PRODUCT_IMAGE_MAX),
+    desktopImageUrl: desktop,
     order: Math.max(0, Math.min(99, Math.round(Number(banner.order) || 0))),
     active: Boolean(banner.active),
     updatedAt: serverTimestamp(),
@@ -211,13 +237,17 @@ function buildBannerPayload(banner: Omit<Banner, 'id' | 'updatedAt'>) {
   if (ctaText) payload.ctaText = ctaText;
   const ctaTarget = clamp(banner.ctaTarget, LIMITS.BANNER_CTA_TARGET_MAX);
   if (ctaTarget) payload.ctaTarget = ctaTarget;
-  const mobileImage = clamp(banner.mobileImage, LIMITS.PRODUCT_IMAGE_MAX);
-  if (mobileImage) payload.mobileImage = mobileImage;
+  if (mobile) payload.mobileImageUrl = mobile;
 
   return payload;
 }
 
 function buildSettingsPayload(s: BusinessSettings) {
+  const intervalRaw = Number(s.bannerIntervalSeconds ?? 4);
+  const intervalSeconds = Number.isFinite(intervalRaw)
+    ? Math.max(3, Math.min(10, Math.round(intervalRaw)))
+    : 4;
+
   const payload: Record<string, unknown> = {
     businessName: clamp(s.businessName, LIMITS.BUSINESS_NAME_MAX) || 'H21 Cable Factory',
     shortName: clamp(s.shortName, LIMITS.SHORT_NAME_MAX) || 'H21 Cables',
@@ -225,6 +255,7 @@ function buildSettingsPayload(s: BusinessSettings) {
     phone: clamp(s.phone, LIMITS.PHONE_MAX),
     whatsapp: clamp(s.whatsapp, LIMITS.PHONE_MAX),
     autoSlideBanners: Boolean(s.autoSlideBanners),
+    bannerIntervalSeconds: intervalSeconds,
     updatedAt: serverTimestamp(),
   };
 

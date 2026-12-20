@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
 import {
   collection,
@@ -43,6 +43,7 @@ export default function App() {
   const [cloudProducts, setCloudProducts] = useState<Product[] | null>(null);
   const [cloudBanners, setCloudBanners] = useState<Banner[] | null>(null);
   const [cloudSettings, setCloudSettings] = useState<BusinessSettings | null>(null);
+  const [cloudPermissionIssue, setCloudPermissionIssue] = useState(false);
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -86,9 +87,16 @@ export default function App() {
 
   // Realtime Firestore listeners (public catalog collections, bounded with limit)
   useEffect(() => {
+    const handleSnapshotIssue = (err: { code?: string; message?: string }) => {
+      if (err?.code === 'permission-denied' || err?.code === 'unauthenticated') {
+        setCloudPermissionIssue(true);
+      }
+    };
+
     const unsubCats = onSnapshot(
       query(collection(db, 'categories'), limit(50)),
       (snap) => {
+        setCloudPermissionIssue(false);
         const list: Category[] = snap.docs.map((d) => ({
           ...(d.data() as Omit<Category, 'id'>),
           id: d.id,
@@ -96,7 +104,7 @@ export default function App() {
         setCloudCategories(list);
       },
       (err) => {
-        console.error('Categories snapshot error:', err.message);
+        handleSnapshotIssue(err);
         setCloudCategories([]);
       }
     );
@@ -104,6 +112,7 @@ export default function App() {
     const unsubProds = onSnapshot(
       query(collection(db, 'products'), limit(150)),
       (snap) => {
+        setCloudPermissionIssue(false);
         const list: Product[] = snap.docs.map((d) => ({
           ...(d.data() as Omit<Product, 'id'>),
           id: d.id,
@@ -111,7 +120,7 @@ export default function App() {
         setCloudProducts(list);
       },
       (err) => {
-        console.error('Products snapshot error:', err.message);
+        handleSnapshotIssue(err);
         setCloudProducts([]);
       }
     );
@@ -119,6 +128,7 @@ export default function App() {
     const unsubBanners = onSnapshot(
       query(collection(db, 'banners'), limit(10)),
       (snap) => {
+        setCloudPermissionIssue(false);
         const list: Banner[] = snap.docs.map((d) => ({
           ...(d.data() as Omit<Banner, 'id'>),
           id: d.id,
@@ -126,7 +136,7 @@ export default function App() {
         setCloudBanners(list);
       },
       (err) => {
-        console.error('Banners snapshot error:', err.message);
+        handleSnapshotIssue(err);
         setCloudBanners([]);
       }
     );
@@ -134,6 +144,7 @@ export default function App() {
     const unsubSettings = onSnapshot(
       doc(db, 'businessSettings', 'default'),
       (snap) => {
+        setCloudPermissionIssue(false);
         if (snap.exists()) {
           setCloudSettings(snap.data() as BusinessSettings);
         } else {
@@ -141,7 +152,7 @@ export default function App() {
         }
       },
       (err) => {
-        console.error('businessSettings snapshot error:', err.message);
+        handleSnapshotIssue(err);
         setCloudSettings(null);
       }
     );
@@ -309,6 +320,7 @@ export default function App() {
             authReady={authReady}
             isAuthorizedAdmin={isAuthorizedAdmin}
             isCloudSeeded={isCloudSeeded}
+            cloudPermissionIssue={cloudPermissionIssue}
             categories={categories}
             products={products}
             banners={banners}
@@ -322,6 +334,7 @@ export default function App() {
               <HeroCarousel
                 banners={banners}
                 autoSlide={settings.autoSlideBanners}
+                intervalSeconds={settings.bannerIntervalSeconds ?? 4}
                 onCtaClick={handleHeroCta}
               />
             </div>

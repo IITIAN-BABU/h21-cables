@@ -66,7 +66,11 @@ service cloud.firestore {
         (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 200)) &&
         (!('ctaText' in data) || (data.ctaText is string && data.ctaText.size() <= 40)) &&
         (!('ctaTarget' in data) || (data.ctaTarget is string && data.ctaTarget.size() <= 120)) &&
-        data.desktopImage is string && data.desktopImage.size() >= 1 && data.desktopImage.size() <= 1000 &&
+        (
+          ('desktopImageUrl' in data && data.desktopImageUrl is string && data.desktopImageUrl.size() >= 1 && data.desktopImageUrl.size() <= 1000) ||
+          ('desktopImage' in data && data.desktopImage is string && data.desktopImage.size() >= 1 && data.desktopImage.size() <= 1000)
+        ) &&
+        (!('mobileImageUrl' in data) || (data.mobileImageUrl is string && data.mobileImageUrl.size() <= 1000)) &&
         (!('mobileImage' in data) || (data.mobileImage is string && data.mobileImage.size() <= 1000)) &&
         data.order is number && data.order >= 0 && data.order <= 99 &&
         data.active is bool &&
@@ -89,6 +93,7 @@ service cloud.firestore {
         (!('longitude' in data) || (data.longitude is number && data.longitude >= -180 && data.longitude <= 180)) &&
         (!('mapsLink' in data) || (data.mapsLink is string && data.mapsLink.size() <= 500)) &&
         data.autoSlideBanners is bool &&
+        (!('bannerIntervalSeconds' in data) || (data.bannerIntervalSeconds is number && data.bannerIntervalSeconds >= 3 && data.bannerIntervalSeconds <= 10)) &&
         data.updatedAt is timestamp && data.updatedAt == request.time;
     }
 
@@ -138,13 +143,13 @@ service cloud.firestore {
       allow list: if true;
       allow create: if isAdmin() &&
         isValidId(bannerId) &&
-        incoming().keys().hasAll(['title', 'desktopImage', 'order', 'active', 'updatedAt']) &&
-        incoming().keys().hasOnly(['title', 'subtitle', 'ctaText', 'ctaTarget', 'desktopImage', 'mobileImage', 'order', 'active', 'updatedAt']) &&
+        incoming().keys().hasAll(['title', 'desktopImageUrl', 'order', 'active', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'subtitle', 'ctaText', 'ctaTarget', 'desktopImageUrl', 'mobileImageUrl', 'desktopImage', 'mobileImage', 'order', 'active', 'updatedAt']) &&
         isValidBanner(incoming());
       allow update: if isAdmin() &&
         isValidId(bannerId) &&
         isValidBanner(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'ctaText', 'ctaTarget', 'desktopImage', 'mobileImage', 'order', 'active', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'ctaText', 'ctaTarget', 'desktopImageUrl', 'mobileImageUrl', 'desktopImage', 'mobileImage', 'order', 'active', 'updatedAt']);
       allow delete: if isAdmin() && isValidId(bannerId);
     }
 
@@ -155,12 +160,12 @@ service cloud.firestore {
       allow create: if isAdmin() &&
         isValidId(settingId) && settingId == 'default' &&
         incoming().keys().hasAll(['businessName', 'shortName', 'tagline', 'phone', 'whatsapp', 'autoSlideBanners', 'updatedAt']) &&
-        incoming().keys().hasOnly(['businessName', 'shortName', 'tagline', 'domain', 'ownerName', 'description', 'phone', 'whatsapp', 'address', 'workingHours', 'gstNote', 'latitude', 'longitude', 'mapsLink', 'autoSlideBanners', 'updatedAt']) &&
+        incoming().keys().hasOnly(['businessName', 'shortName', 'tagline', 'domain', 'ownerName', 'description', 'phone', 'whatsapp', 'address', 'workingHours', 'gstNote', 'latitude', 'longitude', 'mapsLink', 'autoSlideBanners', 'bannerIntervalSeconds', 'updatedAt']) &&
         isValidBusinessSettings(incoming());
       allow update: if isAdmin() &&
         isValidId(settingId) && settingId == 'default' &&
         isValidBusinessSettings(incoming()) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'shortName', 'tagline', 'domain', 'ownerName', 'description', 'phone', 'whatsapp', 'address', 'workingHours', 'gstNote', 'latitude', 'longitude', 'mapsLink', 'autoSlideBanners', 'updatedAt']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['businessName', 'shortName', 'tagline', 'domain', 'ownerName', 'description', 'phone', 'whatsapp', 'address', 'workingHours', 'gstNote', 'latitude', 'longitude', 'mapsLink', 'autoSlideBanners', 'bannerIntervalSeconds', 'updatedAt']);
       allow delete: if false;
     }
   }
