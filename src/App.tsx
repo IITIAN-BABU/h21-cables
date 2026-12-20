@@ -312,7 +312,10 @@ export default function App() {
       <Header
         settings={settings}
         cartCount={cartItems.length}
-        onOpenCart={() => setCartOpen(true)}
+        onOpenCart={() => {
+          (document.activeElement as HTMLElement | null)?.blur?.();
+          window.setTimeout(() => setCartOpen(true), 0);
+        }}
         onOpenAdmin={() => {
           setIsAdminView(true);
           window.scrollTo({ top: 0, behavior: 'smooth' });

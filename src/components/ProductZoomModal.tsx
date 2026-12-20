@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
-import { Cable, Minus, Plus, ShoppingBag, X } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { Cable, Minus, Pencil, Plus, ShoppingBag, X } from 'lucide-react';
 import { formatINR, getEffectiveUnitPrice } from '../lib/catalogService';
 import { Product } from '../types/catalog';
+import { EditableQuantityInput } from './EditableQuantityInput';
 
 interface ProductZoomModalProps {
   product: Product | null;
@@ -17,11 +18,14 @@ export const ProductZoomModal: React.FC<ProductZoomModalProps> = ({
   onAddToOrder,
 }) => {
   const [qty, setQty] = useState<number>(product?.moq ?? 1);
+  const [qtyHint, setQtyHint] = useState<string | null>(null);
   const [imgError, setImgError] = useState(false);
+  const qtyInputRef = useRef<HTMLInputElement | null>(null);
 
   React.useEffect(() => {
     if (product) {
       setQty(product.moq);
+      setQtyHint(null);
       setImgError(false);
     }
   }, [product]);
@@ -109,9 +113,18 @@ export const ProductZoomModal: React.FC<ProductZoomModalProps> = ({
               </span>
               <span className="ml-1.5 text-sm text-slate-500">per {product.unit.replace(/s$/, '')}</span>
             </div>
-            <span className="px-2.5 py-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold whitespace-nowrap tabular-nums">
-              Min. Order: {product.moq} {product.unit}
-            </span>
+            <button
+              type="button"
+              disabled={isOut}
+              onClick={() => {
+                qtyInputRef.current?.focus();
+                qtyInputRef.current?.select();
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 disabled:opacity-60 text-xs font-bold whitespace-nowrap tabular-nums transition-colors"
+            >
+              <span>Min. Order: {product.moq} {product.unit}</span>
+              {!isOut && <Pencil className="w-3 h-3 opacity-75" />}
+            </button>
           </div>
 
           {/* Specs grid */}
@@ -190,23 +203,41 @@ export const ProductZoomModal: React.FC<ProductZoomModalProps> = ({
               </span>
             </div>
             <div className="flex items-center gap-3">
-              <div className="flex items-center border border-slate-300 rounded-lg h-12 bg-white">
+              <div
+                className={`flex items-center border rounded-lg h-12 bg-white focus-within:ring-2 focus-within:ring-blue-900/30 focus-within:border-blue-900 transition-colors ${
+                  qtyHint ? 'border-amber-400 bg-amber-50/40' : 'border-slate-300'
+                }`}
+              >
                 <button
                   type="button"
                   disabled={isOut || qty <= product.moq}
-                  onClick={() => setQty((prev) => Math.max(product.moq, prev - step))}
+                  onClick={() => {
+                    setQtyHint(null);
+                    setQty((prev) => Math.max(product.moq, prev - step));
+                  }}
                   className="w-10 h-full flex items-center justify-center text-slate-600 hover:text-slate-900 disabled:text-slate-300"
                   aria-label="Decrease quantity"
                 >
                   <Minus className="w-4 h-4" />
                 </button>
-                <span className="w-14 text-center font-mono font-bold text-slate-900 tabular-nums">
-                  {qty}
-                </span>
+                <EditableQuantityInput
+                  inputRef={qtyInputRef}
+                  value={qty}
+                  moq={product.moq}
+                  unit={product.unit}
+                  disabled={isOut}
+                  onCommit={(nextQty) => setQty(nextQty)}
+                  onInvalidHint={setQtyHint}
+                  ariaLabel={`Order quantity for ${product.name}`}
+                  className="w-14 text-center font-mono font-bold text-slate-900 tabular-nums focus:outline-none bg-transparent"
+                />
                 <button
                   type="button"
                   disabled={isOut}
-                  onClick={() => setQty((prev) => prev + step)}
+                  onClick={() => {
+                    setQtyHint(null);
+                    setQty((prev) => prev + step);
+                  }}
                   className="w-10 h-full flex items-center justify-center text-slate-600 hover:text-slate-900 disabled:text-slate-300"
                   aria-label="Increase quantity"
                 >
@@ -217,7 +248,8 @@ export const ProductZoomModal: React.FC<ProductZoomModalProps> = ({
                 type="button"
                 disabled={isOut}
                 onClick={() => {
-                  onAddToOrder(product, qty);
+                  (document.activeElement as HTMLElement | null)?.blur?.();
+                  onAddToOrder(product, Math.max(product.moq, qty));
                   onClose();
                 }}
                 className="flex-1 h-12 px-5 rounded-lg bg-slate-900 text-white text-sm font-bold inline-flex items-center justify-center gap-2 hover:bg-blue-900 disabled:bg-slate-200 disabled:text-slate-400 transition-colors"
@@ -226,6 +258,9 @@ export const ProductZoomModal: React.FC<ProductZoomModalProps> = ({
                 <span>{isOut ? 'Out of Stock' : 'Add to Bulk Order'}</span>
               </button>
             </div>
+            {qtyHint && (
+              <p className="text-[11px] font-semibold text-amber-800 tabular-nums">{qtyHint}</p>
+            )}
           </div>
         </div>
       </div>

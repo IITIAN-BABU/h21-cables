@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Cable, MessageCircle, Minus, Plus, ShoppingBag, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Cable, MessageCircle, Minus, Pencil, Plus, ShoppingBag, X } from 'lucide-react';
 import {
   buildWhatsAppOrderMessage,
   formatINR,
@@ -7,6 +7,7 @@ import {
   getWhatsAppDirectUrl,
 } from '../lib/catalogService';
 import { BusinessSettings, BuyerDetails, CartItem } from '../types/catalog';
+import { EditableQuantityInput } from './EditableQuantityInput';
 
 interface CartDrawerProps {
   open: boolean;
@@ -40,6 +41,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   });
   const [errorMsg, setErrorMsg] = useState('');
   const [copied, setCopied] = useState(false);
+  const [itemHints, setItemHints] = useState<Record<string, string | null>>({});
+  const itemInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const hintTimersRef = useRef<Record<string, number>>({});
 
   useEffect(() => {
     try {
@@ -48,6 +52,26 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
       // ignore
     }
   }, [buyer]);
+
+  useEffect(() => {
+    return () => {
+      Object.values(hintTimersRef.current).forEach((id) => window.clearTimeout(id));
+    };
+  }, []);
+
+  const setItemHint = (productId: string, msg: string | null) => {
+    if (hintTimersRef.current[productId]) {
+      window.clearTimeout(hintTimersRef.current[productId]);
+      delete hintTimersRef.current[productId];
+    }
+    setItemHints((prev) => ({ ...prev, [productId]: msg }));
+    if (msg) {
+      hintTimersRef.current[productId] = window.setTimeout(() => {
+        setItemHints((prev) => ({ ...prev, [productId]: null }));
+        delete hintTimersRef.current[productId];
+      }, 3200);
+    }
+  };
 
   if (!open) return null;
 
@@ -194,24 +218,46 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                         </div>
 
                         <div className="mt-2.5 flex items-center justify-between gap-2">
-                          <div className="flex items-center border border-slate-300 rounded-lg h-9 bg-slate-50">
+                          <div
+                            className={`flex items-center border rounded-lg h-9 bg-slate-50 focus-within:ring-2 focus-within:ring-blue-900/30 focus-within:border-blue-900 transition-colors ${
+                              itemHints[product.id] ? 'border-amber-400 bg-amber-50/40' : 'border-slate-300'
+                            }`}
+                          >
                             <button
                               type="button"
                               disabled={quantity <= product.moq}
-                              onClick={() =>
-                                onUpdateQty(product.id, Math.max(product.moq, quantity - step))
-                              }
+                              onClick={() => {
+                                setItemHint(product.id, null);
+                                onUpdateQty(product.id, Math.max(product.moq, quantity - step));
+                              }}
                               className="w-8 h-full flex items-center justify-center text-slate-600 hover:text-slate-900 disabled:text-slate-300"
                               aria-label="Decrease quantity"
                             >
                               <Minus className="w-3.5 h-3.5" />
                             </button>
-                            <span className="w-10 text-center font-mono text-xs font-bold text-slate-900 tabular-nums">
-                              {quantity}
-                            </span>
+                            <EditableQuantityInput
+                              inputRef={{
+                                get current() {
+                                  return itemInputRefs.current[product.id] ?? null;
+                                },
+                                set current(el: HTMLInputElement | null) {
+                                  itemInputRefs.current[product.id] = el;
+                                },
+                              }}
+                              value={quantity}
+                              moq={product.moq}
+                              unit={product.unit}
+                              onCommit={(nextQty) => onUpdateQty(product.id, nextQty)}
+                              onInvalidHint={(msg) => setItemHint(product.id, msg)}
+                              ariaLabel={`Quantity for ${product.name}`}
+                              className="w-12 text-center font-mono text-xs font-bold text-slate-900 tabular-nums focus:outline-none bg-transparent"
+                            />
                             <button
                               type="button"
-                              onClick={() => onUpdateQty(product.id, quantity + step)}
+                              onClick={() => {
+                                setItemHint(product.id, null);
+                                onUpdateQty(product.id, quantity + step);
+                              }}
                               className="w-8 h-full flex items-center justify-center text-slate-600 hover:text-slate-900"
                               aria-label="Increase quantity"
                             >
@@ -223,9 +269,26 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                             {formatINR(subtotal)}
                           </span>
                         </div>
-                        <p className="mt-1 text-[10px] font-medium text-amber-800 tabular-nums">
-                          Min. Order Qty: {product.moq} {product.unit}
-                        </p>
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const input = itemInputRefs.current[product.id];
+                              input?.focus();
+                              input?.select();
+                            }}
+                            title="Tap to edit quantity"
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200/80 text-[10px] font-bold text-amber-800 hover:bg-amber-100 tabular-nums transition-colors"
+                          >
+                            <span>Min. {product.moq} {product.unit}</span>
+                            <Pencil className="w-2.5 h-2.5 opacity-75" />
+                          </button>
+                          {itemHints[product.id] && (
+                            <span className="text-[11px] font-semibold text-amber-800 tabular-nums">
+                              {itemHints[product.id]}
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </li>
                   );
@@ -312,6 +375,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => {
+                  (document.activeElement as HTMLElement | null)?.blur?.();
                   if (!isFormValid) {
                     e.preventDefault();
                     setErrorMsg(
@@ -328,7 +392,10 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
               </a>
               <button
                 type="button"
-                onClick={handleCopyOrder}
+                onClick={() => {
+                  (document.activeElement as HTMLElement | null)?.blur?.();
+                  void handleCopyOrder();
+                }}
                 className="h-12 px-3.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
                 title="Copy formatted order summary"
               >

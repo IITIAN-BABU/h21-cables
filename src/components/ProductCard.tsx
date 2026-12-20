@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
-import { Cable, Check, Minus, Plus, ShoppingBag, ZoomIn } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Cable, Check, Minus, Pencil, Plus, ShoppingBag, ZoomIn } from 'lucide-react';
 import { formatINR, getEffectiveUnitPrice } from '../lib/catalogService';
 import { Product } from '../types/catalog';
+import { EditableQuantityInput } from './EditableQuantityInput';
 
 interface ProductCardProps {
   product: Product;
@@ -30,10 +31,33 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 }) => {
   const [imgError, setImgError] = useState(false);
   const [draftQty, setDraftQty] = useState<number>(product.moq);
+  const [qtyHint, setQtyHint] = useState<string | null>(null);
+  const qtyInputRef = useRef<HTMLInputElement | null>(null);
+  const hintTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setDraftQty((prev) => (prev < product.moq ? product.moq : prev));
   }, [product.moq]);
+
+  useEffect(() => {
+    return () => {
+      if (hintTimerRef.current !== null) window.clearTimeout(hintTimerRef.current);
+    };
+  }, []);
+
+  const showHint = (message: string | null) => {
+    if (hintTimerRef.current !== null) {
+      window.clearTimeout(hintTimerRef.current);
+      hintTimerRef.current = null;
+    }
+    setQtyHint(message);
+    if (message) {
+      hintTimerRef.current = window.setTimeout(() => {
+        setQtyHint(null);
+        hintTimerRef.current = null;
+      }, 3200);
+    }
+  };
 
   const isSelected = cartQuantity > 0;
   const activeQty = isSelected ? cartQuantity : draftQty;
@@ -43,37 +67,34 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   const isOutOfStock = product.stockStatus === 'out_of_stock';
   const step = product.moq >= 25 ? 5 : 1;
 
-  const decrease = () => {
-    const next = Math.max(product.moq, activeQty - step);
+  const commitQuantity = (nextQty: number) => {
+    const safe = Math.max(product.moq, nextQty);
     if (isSelected) {
-      onUpdateCartQty(product.id, next);
+      onUpdateCartQty(product.id, safe);
     } else {
-      setDraftQty(next);
+      setDraftQty(safe);
     }
+  };
+
+  const decrease = () => {
+    showHint(null);
+    commitQuantity(activeQty - step);
   };
 
   const increase = () => {
-    const next = activeQty + step;
-    if (isSelected) {
-      onUpdateCartQty(product.id, next);
-    } else {
-      setDraftQty(next);
-    }
+    showHint(null);
+    commitQuantity(activeQty + step);
   };
 
-  const handleDirectInput = (raw: string) => {
-    const parsed = parseInt(raw, 10);
-    if (Number.isNaN(parsed)) return;
-    const clamped = Math.max(product.moq, parsed);
-    if (isSelected) {
-      onUpdateCartQty(product.id, clamped);
-    } else {
-      setDraftQty(clamped);
-    }
+  const focusQtyEditor = () => {
+    if (isOutOfStock) return;
+    qtyInputRef.current?.focus();
+    qtyInputRef.current?.select();
   };
 
   const handleToggleSelect = () => {
     if (isOutOfStock) return;
+    showHint(null);
     if (isSelected) {
       setDraftQty(Math.max(product.moq, cartQuantity));
       onRemoveFromOrder(product.id);
@@ -169,7 +190,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </p>
         )}
 
-        {/* Price + MOQ highlight */}
+        {/* Price + Clickable MOQ / Quantity badge */}
         <div className="mt-auto pt-3.5 flex items-end justify-between gap-2 border-t border-slate-100">
           <div>
             <div className="flex items-baseline gap-1.5">
@@ -192,18 +213,37 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           </div>
 
           <div className="text-right shrink-0">
-            <span className="inline-block px-2 py-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200/80 text-[11px] font-bold whitespace-nowrap tabular-nums">
-              Min. {product.moq} {product.unit}
-            </span>
+            <button
+              type="button"
+              disabled={isOutOfStock}
+              onClick={focusQtyEditor}
+              title={isOutOfStock ? 'Unavailable' : 'Tap to edit quantity'}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-bold whitespace-nowrap tabular-nums transition-colors ${
+                isOutOfStock
+                  ? 'bg-slate-50 text-slate-400 border-slate-200 cursor-not-allowed'
+                  : isSelected
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-emerald-100 cursor-pointer'
+                  : 'bg-amber-50 text-amber-800 border-amber-200/80 hover:bg-amber-100 cursor-pointer'
+              }`}
+            >
+              <span>
+                {isSelected
+                  ? `Qty: ${activeQty} ${product.unit}`
+                  : `Min. ${product.moq} ${product.unit}`}
+              </span>
+              {!isOutOfStock && <Pencil className="w-3 h-3 opacity-70" />}
+            </button>
           </div>
         </div>
 
         {/* Quantity Stepper + Select / Unselect Toggle CTA */}
         <div className="mt-3 flex items-center gap-2">
           <div
-            className={`flex items-center border rounded-lg h-11 shrink-0 ${
+            className={`flex items-center border rounded-lg h-11 shrink-0 transition-colors focus-within:ring-2 focus-within:ring-blue-900/30 focus-within:border-blue-900 ${
               isOutOfStock
                 ? 'border-slate-200 bg-slate-50 opacity-60'
+                : qtyHint
+                ? 'border-amber-400 bg-amber-50/40'
                 : isSelected
                 ? 'border-emerald-300 bg-white'
                 : 'border-slate-300 bg-white'
@@ -218,21 +258,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             >
               <Minus className="w-4 h-4" />
             </button>
-            <input
-              type="number"
-              min={product.moq}
+            <EditableQuantityInput
+              inputRef={qtyInputRef}
               value={activeQty}
+              moq={product.moq}
+              unit={product.unit}
               disabled={isOutOfStock}
-              onChange={(e) => handleDirectInput(e.target.value)}
-              onBlur={(e) => {
-                const parsed = parseInt(e.target.value, 10);
-                if (Number.isNaN(parsed) || parsed < product.moq) {
-                  if (isSelected) onUpdateCartQty(product.id, product.moq);
-                  else setDraftQty(product.moq);
-                }
-              }}
-              className="w-11 text-center font-mono text-sm font-bold text-slate-900 tabular-nums focus:outline-none bg-transparent [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-              aria-label="Order quantity"
+              onCommit={commitQuantity}
+              onInvalidHint={showHint}
+              ariaLabel={`Order quantity for ${product.name}`}
+              className="w-12 text-center font-mono text-sm font-bold text-slate-900 tabular-nums focus:outline-none bg-transparent"
             />
             <button
               type="button"
@@ -268,6 +303,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             </span>
           </button>
         </div>
+
+        {/* Subtle inline MOQ helper hint when user enters < MOQ, 0, negative, or blank */}
+        {qtyHint && (
+          <p className="mt-1.5 text-[11px] font-semibold text-amber-800 tabular-nums">
+            {qtyHint}
+          </p>
+        )}
       </div>
     </article>
   );
