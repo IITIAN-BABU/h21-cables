@@ -1,12 +1,27 @@
-import React, { useState } from 'react';
-import { Copy, Pencil, Plus, Save, Search, Trash2, Upload, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Copy,
+  ImageIcon,
+  Loader2,
+  Pencil,
+  Plus,
+  Save,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import {
   formatINR,
+  getStorageUploadErrorMessage,
   removeProduct,
   sanitizeId,
   saveProduct,
   uploadCatalogImage,
 } from '../../lib/catalogService';
+import { compressProductImage, formatFileSize } from '../../lib/imageCompression';
 import {
   BulkTier,
   Category,
@@ -33,7 +48,43 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   const [editing, setEditing] = useState<Product | null>(null);
   const [specsText, setSpecsText] = useState('');
   const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [imagePhase, setImagePhase] = useState<'idle' | 'compressing' | 'uploading' | 'uploaded' | 'error'>('idle');
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
+  const [compressionStats, setCompressionStats] = useState<{
+    originalBytes: number;
+    compressedBytes: number;
+    width: number;
+    height: number;
+    format: string;
+  } | null>(null);
+  const localPreviewRef = useRef<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isBusyImage = imagePhase === 'compressing' || imagePhase === 'uploading';
+
+  const resetImageUploadState = () => {
+    if (localPreviewRef.current) {
+      URL.revokeObjectURL(localPreviewRef.current);
+      localPreviewRef.current = null;
+    }
+    setLocalPreviewUrl(null);
+    setCompressionStats(null);
+    setUploadError(null);
+    setImagePhase('idle');
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (localPreviewRef.current) {
+        URL.revokeObjectURL(localPreviewRef.current);
+        localPreviewRef.current = null;
+      }
+    };
+  }, []);
 
   const sortedCategories = [...categories].sort((a, b) => a.order - b.order);
   const catMap = Object.fromEntries(categories.map((c) => [c.id, c.name]));
@@ -69,11 +120,13 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
       featured: false,
       order: products.length + 1,
     };
+    resetImageUploadState();
     setEditing(prod);
     setSpecsText(prod.specs.join(', '));
   };
 
   const openEdit = (prod: Product) => {
+    resetImageUploadState();
     setEditing({
       ...prod,
       bulkTiers: (prod.bulkTiers || []).map((t) => ({ ...t })),
@@ -114,15 +167,53 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
   };
 
   const handleUploadImage = async (file: File) => {
-    setUploading(true);
+    setUploadError(null);
+    setCompressionStats(null);
+    setImagePhase('compressing');
+
+    let compressed;
     try {
-      const url = await uploadCatalogImage(file, 'products');
+      compressed = await compressProductImage(file);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not compress this image. Please try another JPG, PNG, or WebP photo.';
+      setUploadError(msg);
+      setImagePhase('error');
+      onNotify(msg, 'error');
+      return;
+    }
+
+    // Swap in instant preview right away while uploading
+    if (localPreviewRef.current) {
+      URL.revokeObjectURL(localPreviewRef.current);
+    }
+    localPreviewRef.current = compressed.previewUrl;
+    setLocalPreviewUrl(compressed.previewUrl);
+    setCompressionStats({
+      originalBytes: compressed.originalBytes,
+      compressedBytes: compressed.compressedBytes,
+      width: compressed.width,
+      height: compressed.height,
+      format: compressed.mimeType === 'image/webp' ? 'WebP' : 'JPEG',
+    });
+
+    setImagePhase('uploading');
+    try {
+      const url = await uploadCatalogImage(compressed.file, 'products');
       setEditing((prev) => (prev ? { ...prev, imageUrl: url } : null));
-      onNotify('Product image uploaded.');
-    } catch {
-      onNotify('Image upload failed. You can also paste a direct HTTPS image URL.', 'error');
-    } finally {
-      setUploading(false);
+      setImagePhase('uploaded');
+      onNotify(
+        `Product image uploaded (${formatFileSize(compressed.compressedBytes)} ${
+          compressed.mimeType === 'image/webp' ? 'WebP' : 'JPEG'
+        }).`
+      );
+    } catch (err) {
+      const msg = getStorageUploadErrorMessage(err);
+      setUploadError(msg);
+      setImagePhase('error');
+      onNotify(msg, 'error');
     }
   };
 
@@ -173,6 +264,7 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
         specs: parsedSpecs,
       });
       onNotify(editing.id ? 'Product updated.' : 'New product added.');
+      resetImageUploadState();
       setEditing(null);
     } catch {
       onNotify('Failed to save product. Check all required fields and category.', 'error');
@@ -217,8 +309,12 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             </h3>
             <button
               type="button"
-              onClick={() => setEditing(null)}
+              onClick={() => {
+                resetImageUploadState();
+                setEditing(null);
+              }}
               className="p-1 text-slate-400 hover:text-slate-700"
+              aria-label="Close product editor"
             >
               <X className="w-4 h-4" />
             </button>
@@ -345,32 +441,160 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
               </select>
             </div>
 
-            <div className="sm:col-span-2 lg:col-span-3">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Product Image URL or Upload
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  maxLength={LIMITS.PRODUCT_IMAGE_MAX}
-                  value={editing.imageUrl}
-                  onChange={(e) => setEditing({ ...editing, imageUrl: e.target.value })}
-                  placeholder="https://... or upload image file"
-                  className="flex-1 h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
-                />
-                <label className="inline-flex items-center gap-1.5 px-3.5 h-10 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0">
-                  <Upload className="w-4 h-4" />
-                  <span>{uploading ? 'Uploading...' : 'Upload'}</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="sr-only"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) void handleUploadImage(file);
-                    }}
-                  />
+            <div className="sm:col-span-2 lg:col-span-3 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-700">
+                  Product Image (Direct Upload)
                 </label>
+                <span className="inline-flex items-center px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 text-[11px] font-semibold text-blue-950">
+                  Recommended: 800 × 800 px (1:1 Square) | Max Size: 100 KB (auto-compressed)
+                </span>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-white p-3.5 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-start gap-4">
+                {/* Instant 1:1 Square Preview */}
+                <div className="relative w-28 h-28 sm:w-32 sm:h-32 mx-auto sm:mx-0 rounded-xl border border-slate-200 bg-slate-50 overflow-hidden flex items-center justify-center shrink-0">
+                  {localPreviewUrl || editing.imageUrl ? (
+                    <img
+                      src={localPreviewUrl || editing.imageUrl}
+                      alt={editing.name || 'Product image preview'}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover object-center"
+                    />
+                  ) : (
+                    <div className="flex flex-col items-center justify-center text-slate-400 px-2 text-center">
+                      <ImageIcon className="w-6 h-6 mb-1" />
+                      <span className="text-[10px] font-medium">1:1 Preview</span>
+                    </div>
+                  )}
+                  {isBusyImage && (
+                    <div className="absolute inset-0 bg-slate-950/55 flex flex-col items-center justify-center text-white">
+                      <Loader2 className="w-5 h-5 animate-spin mb-1" />
+                      <span className="text-[10px] font-semibold">
+                        {imagePhase === 'compressing' ? 'Compressing' : 'Uploading'}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Upload Controls + Size Stats + Backup URL */}
+                <div className="flex-1 min-w-0 space-y-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <label
+                      className={`inline-flex items-center justify-center gap-2 px-4 min-h-[42px] rounded-lg text-xs font-bold transition-colors whitespace-nowrap ${
+                        isBusyImage
+                          ? 'bg-slate-200 text-slate-500 cursor-wait'
+                          : 'bg-slate-900 text-white hover:bg-blue-900 cursor-pointer'
+                      }`}
+                    >
+                      {isBusyImage ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Upload className="w-4 h-4" />
+                      )}
+                      <span>
+                        {imagePhase === 'compressing'
+                          ? 'Compressing under 100 KB...'
+                          : imagePhase === 'uploading'
+                          ? 'Uploading to Storage...'
+                          : localPreviewUrl || editing.imageUrl
+                          ? 'Change Image'
+                          : 'Upload from Device'}
+                      </span>
+                      <input
+                        ref={fileInputRef}
+                        type="file"
+                        accept="image/*"
+                        disabled={isBusyImage}
+                        className="sr-only"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = '';
+                          if (file) void handleUploadImage(file);
+                        }}
+                      />
+                    </label>
+
+                    {(localPreviewUrl || editing.imageUrl) && !isBusyImage && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          resetImageUploadState();
+                          setEditing((prev) => (prev ? { ...prev, imageUrl: '' } : null));
+                        }}
+                        className="px-3 min-h-[42px] rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 hover:text-rose-600 transition-colors"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Live Original vs Compressed Size Readout */}
+                  {compressionStats && (
+                    <div
+                      className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-medium tabular-nums ${
+                        imagePhase === 'uploaded'
+                          ? 'text-emerald-700'
+                          : imagePhase === 'error'
+                          ? 'text-slate-600'
+                          : 'text-blue-900'
+                      }`}
+                    >
+                      {imagePhase === 'uploaded' && (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                      )}
+                      <span>Original: {formatFileSize(compressionStats.originalBytes)}</span>
+                      <span className="text-slate-300">→</span>
+                      <span className="font-bold">
+                        Compressed: {formatFileSize(compressionStats.compressedBytes)}
+                      </span>
+                      <span className="text-slate-400">
+                        ({compressionStats.width}×{compressionStats.height} {compressionStats.format})
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Specific Storage / Compression Error Message */}
+                  {uploadError && (
+                    <div
+                      role="alert"
+                      className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 flex items-start gap-2"
+                    >
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span className="leading-relaxed">{uploadError}</span>
+                    </div>
+                  )}
+
+                  {/* Optional Image URL Backup Input */}
+                  <div>
+                    <label
+                      htmlFor="product-image-url-input"
+                      className="block text-[11px] font-semibold text-slate-500 mb-1"
+                    >
+                      Image URL (Optional backup)
+                    </label>
+                    <input
+                      id="product-image-url-input"
+                      type="text"
+                      maxLength={LIMITS.PRODUCT_IMAGE_MAX}
+                      value={editing.imageUrl}
+                      onChange={(e) => {
+                        const nextUrl = e.target.value;
+                        if (localPreviewRef.current) {
+                          URL.revokeObjectURL(localPreviewRef.current);
+                          localPreviewRef.current = null;
+                        }
+                        setLocalPreviewUrl(null);
+                        setCompressionStats(null);
+                        setUploadError(null);
+                        if (imagePhase !== 'idle') setImagePhase('idle');
+                        setEditing({ ...editing, imageUrl: nextUrl });
+                      }}
+                      placeholder="https://... (paste direct link if not uploading)"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-300 bg-slate-50 focus:bg-white text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-900"
+                    />
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -462,18 +686,21 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setEditing(null)}
+                onClick={() => {
+                  resetImageUploadState();
+                  setEditing(null);
+                }}
                 className="px-4 h-10 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                disabled={saving}
+                disabled={saving || isBusyImage}
                 className="inline-flex items-center gap-1.5 px-5 h-10 rounded-lg bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 disabled:bg-emerald-300"
               >
                 <Save className="w-4 h-4" />
-                {saving ? 'Saving...' : 'Save Product'}
+                {isBusyImage ? 'Uploading Image...' : saving ? 'Saving...' : 'Save Product'}
               </button>
             </div>
           </div>
@@ -488,12 +715,18 @@ export const AdminProductsTab: React.FC<AdminProductsTabProps> = ({
             className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
           >
             <div className="flex items-center gap-3 min-w-0">
-              <img
-                src={prod.imageUrl}
-                alt={prod.name}
-                referrerPolicy="no-referrer"
-                className="w-14 h-12 rounded-lg object-cover bg-slate-100 shrink-0"
-              />
+              {prod.imageUrl ? (
+                <img
+                  src={prod.imageUrl}
+                  alt={prod.name}
+                  referrerPolicy="no-referrer"
+                  className="w-14 h-14 rounded-lg object-cover bg-slate-100 shrink-0 border border-slate-200/70"
+                />
+              ) : (
+                <div className="w-14 h-14 rounded-lg bg-slate-100 border border-slate-200/70 flex items-center justify-center text-slate-400 shrink-0">
+                  <ImageIcon className="w-5 h-5" />
+                </div>
+              )}
               <div className="min-w-0">
                 <div className="flex items-center gap-2 text-xs">
                   <span className="font-mono font-bold text-slate-600">{prod.sku}</span>

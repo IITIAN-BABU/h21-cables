@@ -129,10 +129,44 @@ export function buildWhatsAppOrderMessage(
 
 export async function uploadCatalogImage(file: File, folder: 'products' | 'banners'): Promise<string> {
   const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-60);
-  const path = `catalog/${folder}/${Date.now()}_${safeName}`;
+  const path =
+    folder === 'products'
+      ? `products/${Date.now()}-${safeName}`
+      : `catalog/${folder}/${Date.now()}-${safeName}`;
   const storageRef = ref(storage, path);
-  await uploadBytes(storageRef, file, { contentType: file.type || 'image/jpeg' });
+  await uploadBytes(storageRef, file, {
+    contentType: file.type || 'image/jpeg',
+    cacheControl: 'public,max-age=31536000,immutable',
+  });
   return getDownloadURL(storageRef);
+}
+
+export function getStorageUploadErrorMessage(error: unknown): string {
+  const err = error as { code?: string; message?: string } | null;
+  const code = err?.code || '';
+
+  switch (code) {
+    case 'storage/unauthorized':
+      return 'Permission denied (storage/unauthorized). In Firebase Console (h21-cables) → Storage → Rules, allow signed-in admin users to write to /products/{fileName}.';
+    case 'storage/unauthenticated':
+      return 'Session expired (storage/unauthenticated). Please sign in to the Admin Panel again before uploading.';
+    case 'storage/bucket-not-found':
+      return 'Storage bucket not found (storage/bucket-not-found). Enable Firebase Storage in your h21-cables Firebase Console.';
+    case 'storage/project-not-found':
+      return 'Firebase project not found (storage/project-not-found). Verify your h21-cables configuration.';
+    case 'storage/quota-exceeded':
+      return 'Firebase Storage quota exceeded (storage/quota-exceeded). Free up space or upgrade the Storage plan.';
+    case 'storage/retry-limit-exceeded':
+      return 'Upload timed out (storage/retry-limit-exceeded). Check your internet connection and try again.';
+    case 'storage/canceled':
+      return 'Image upload was canceled (storage/canceled).';
+    case 'storage/invalid-argument':
+      return 'Invalid image file (storage/invalid-argument). Please select another JPG, PNG, or WebP photo.';
+    default: {
+      const detail = code ? ` (${code})` : err?.message ? `: ${err.message}` : '';
+      return `Firebase Storage upload failed${detail}. Verify Storage is enabled and rules allow uploads for h21-cables.`;
+    }
+  }
 }
 
 // Strict payload builders matching firestore.rules schemas verbatim
